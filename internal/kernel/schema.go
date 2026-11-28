@@ -264,26 +264,25 @@ func validateFieldValue(value any, field map[string]any, path string) error {
 			}
 		}
 		if format, ok := field["format"].(string); ok && !strings.HasPrefix(format, "regex:") {
-			valid := true
-			switch format {
-			case "date":
-				_, err := time.Parse("2006-01-02", text)
-				valid = err == nil
-			case "date-time":
-				_, err := time.Parse(time.RFC3339, text)
-				valid = err == nil
-			case "email":
-				_, err := mail.ParseAddress(text)
-				valid = err == nil
-			case "uri", "url":
-				valid = validURI(text)
-			}
-			if !valid {
+			if !validFormat(format, text) {
 				return reject("schema_mismatch", path+" does not match format")
 			}
 		}
-		if field["field_type"] == "url" && !validURI(text) {
-			return reject("schema_mismatch", path+" must be a valid url")
+		if ft, ok := field["field_type"].(string); ok {
+			switch ft {
+			case "url":
+				if !validURI(text) {
+					return reject("schema_mismatch", path+" must be a valid url")
+				}
+			case "date":
+				if !validFormat("date", text) {
+					return reject("schema_mismatch", path+" must be a valid date")
+				}
+			case "datetime":
+				if !validFormat("date-time", text) {
+					return reject("schema_mismatch", path+" must be a valid datetime")
+				}
+			}
 		}
 	}
 	if n, ok := number(value); ok {
@@ -320,6 +319,24 @@ func validateFieldValue(value any, field map[string]any, path string) error {
 func validURI(text string) bool {
 	u, err := url.ParseRequestURI(text)
 	return err == nil && u.Scheme != ""
+}
+
+func validFormat(format, text string) bool {
+	switch format {
+	case "date":
+		_, err := time.Parse("2006-01-02", text)
+		return err == nil
+	case "date-time":
+		_, err := time.Parse(time.RFC3339, text)
+		return err == nil
+	case "email":
+		_, err := mail.ParseAddress(text)
+		return err == nil
+	case "uri", "url":
+		return validURI(text)
+	default:
+		return true
+	}
 }
 
 func allowsOnlyBaseType(types []string, target string) bool {
@@ -383,6 +400,20 @@ func validateFieldTypeSchema(path string, s map[string]any, types []string) erro
 		}
 		if format, ok := s["format"].(string); ok && format != "uri" && format != "url" {
 			return reject("schema_mismatch", path+" field_type url cannot use format "+format)
+		}
+	case "date":
+		if !allowsOnlyBaseType(types, "string") {
+			return reject("schema_mismatch", path+" field_type date requires string type")
+		}
+		if format, ok := s["format"].(string); ok && format != "date" {
+			return reject("schema_mismatch", path+" field_type date cannot use format "+format)
+		}
+	case "datetime":
+		if !allowsOnlyBaseType(types, "string") {
+			return reject("schema_mismatch", path+" field_type datetime requires string type")
+		}
+		if format, ok := s["format"].(string); ok && format != "date-time" {
+			return reject("schema_mismatch", path+" field_type datetime cannot use format "+format)
 		}
 	default:
 		return reject("schema_mismatch", path+" has unsupported field_type "+ft)

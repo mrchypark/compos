@@ -73,6 +73,7 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("POST /api/v1/kernel/commands", s.submitCommand)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/command-surface", s.commandSurface)
+	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/schema", s.workspaceSchema)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/definitions", s.listDefinitions)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/definitions/{revision_id}", s.readDefinition)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects/{object_id}/relations", s.listObjectRelations)
@@ -85,6 +86,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects", s.listTypedObjects)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects", s.createTypedObject)
 	s.mux.HandleFunc("PATCH /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}", s.updateTypedObject)
+	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}/transition", s.transitionTypedObject)
 	s.mux.HandleFunc("DELETE /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}", s.archiveTypedObject)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/objects", s.batchObjects)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/work", s.listHumanWork)
@@ -283,6 +285,7 @@ func (s *Server) submitCommand(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "forbidden", "protocol", false, "internal runtime completion commands are not accepted on the public command endpoint")
 		return
 	}
+	applyCausationHeaders(r, &c.Causation)
 	receipt, err := s.kernel.Execute(r.Context(), principal(r), c)
 	if err != nil {
 		commandError(w, err)
