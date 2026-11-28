@@ -35,6 +35,14 @@ func TestValidateFieldSchemaSupportsFourFieldTypes(t *testing.T) {
 				"type":       []any{"string", "null"},
 				"field_type": "url",
 			},
+			"due_date": map[string]any{
+				"type":       []any{"string", "null"},
+				"field_type": "date",
+			},
+			"created_at_dt": map[string]any{
+				"type":       []any{"string", "null"},
+				"field_type": "datetime",
+			},
 		},
 	})
 	if err != nil {
@@ -46,20 +54,24 @@ func TestValidateFieldSchemaSupportsFourFieldTypes(t *testing.T) {
 	}
 
 	valid := map[string]any{
-		"priority": "high",
-		"tags":     []any{"bug", "ops"},
-		"status":   "in_progress",
-		"homepage": "https://example.com/tasks/1",
+		"priority":      "high",
+		"tags":          []any{"bug", "ops"},
+		"status":        "in_progress",
+		"homepage":      "https://example.com/tasks/1",
+		"due_date":      "2026-12-01",
+		"created_at_dt": "2026-12-01T10:00:00Z",
 	}
 	if err := validateValues(valid, schema, "values"); err != nil {
 		t.Fatalf("expected valid values, got %v", err)
 	}
 
 	nullableURL := map[string]any{
-		"priority": "low",
-		"tags":     []any{},
-		"status":   "todo",
-		"homepage": nil,
+		"priority":      "low",
+		"tags":          []any{},
+		"status":        "todo",
+		"homepage":      nil,
+		"due_date":      nil,
+		"created_at_dt": nil,
 	}
 	if err := validateValues(nullableURL, schema, "values"); err != nil {
 		t.Fatalf("expected nullable url to pass, got %v", err)
@@ -88,6 +100,14 @@ func TestValidateFieldSchemaSupportsFourFieldTypes(t *testing.T) {
 		{
 			name:   "invalid url value",
 			values: map[string]any{"priority": "low", "tags": []any{"bug"}, "status": "todo", "homepage": "not-a-url"},
+		},
+		{
+			name:   "invalid date value",
+			values: map[string]any{"priority": "low", "tags": []any{"bug"}, "status": "todo", "due_date": "12/01/2026"},
+		},
+		{
+			name:   "invalid datetime value",
+			values: map[string]any{"priority": "low", "tags": []any{"bug"}, "status": "todo", "created_at_dt": "2026-12-01"},
 		},
 	}
 	for _, tc := range invalidCases {

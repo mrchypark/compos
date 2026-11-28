@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -273,5 +274,167 @@ func TestTypedObjectCommandReplays(t *testing.T) {
 	}
 	if after := snapshot(); after != before {
 		t.Fatalf("replay mutated state: before=%s after=%s", before, after)
+	}
+}
+
+func TestWorkspaceSchemaTransitionAndCausationHeaders(t *testing.T) {
+	db, handler, _ := newWorkflowTestRuntime(t)
+	token := ""
+	wsID := "wks_1"
+
+	defineRes := authRequest(t, handler, http.MethodPost, "/api/v1/kernel/commands", token, map[string]any{
+		"command_id":      "cmd_define_task",
+		"idempotency_key": "idem_define_task",
+		"workspace_id":    wsID,
+		"command_type":    "object_type.define",
+		"target":          map[string]any{"aggregate_type": "object_type"},
+		"preconditions":   []any{},
+		"payload": map[string]any{
+			"key":      "tasks",
+			"singular": "Task",
+			"plural":   "Tasks",
+			"field_schema": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []any{"priority"},
+				"state_machine": map[string]any{
+					"initial":     "todo",
+					"transitions": map[string]any{"todo": []any{"done"}, "done": []any{}},
+				},
+				"properties": map[string]any{
+					"priority": map[string]any{"type": "string", "field_type": "select", "enum": []any{"low", "high"}},
+				},
+			},
+		},
+		"causation": map[string]any{"source": "api"},
+	})
+	if defineRes.Code != http.StatusOK {
+		t.Fatalf("define status=%d body=%s", defineRes.Code, defineRes.Body.String())
+	}
+	var defineOut struct {
+		Aggregate struct {
+			ID string `json:"id"`
+		} `json:"aggregate"`
+	}
+	if err := json.Unmarshal(defineRes.Body.Bytes(), &defineOut); err != nil {
+		t.Fatal(err)
+	}
+	typeID := defineOut.Aggregate.ID
+
+	evolveRes := authRequest(t, handler, http.MethodPost, "/api/v1/kernel/commands", token, map[string]any{
+		"command_id":      "cmd_evolve_task",
+		"idempotency_key": "idem_evolve_task",
+		"workspace_id":    wsID,
+		"command_type":    "object_type.schema_evolve",
+		"target":          map[string]any{"aggregate_type": "object_type", "aggregate_id": typeID},
+		"preconditions":   []any{map[string]any{"aggregate_type": "object_type", "aggregate_id": typeID, "expected_version": 1}},
+		"payload": map[string]any{
+			"field_schema": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []any{"priority"},
+				"state_machine": map[string]any{
+					"initial":     "todo",
+					"transitions": map[string]any{"todo": []any{"done"}, "done": []any{}},
+				},
+				"properties": map[string]any{
+					"priority": map[string]any{"type": "string", "field_type": "select", "enum": []any{"low", "high"}},
+					"tags":     map[string]any{"type": "array", "field_type": "multi_select", "uniqueItems": true, "items": map[string]any{"type": "string", "enum": []any{"a", "b"}}},
+					"due":      map[string]any{"type": "string", "field_type": "date", "format": "date"},
+					"link":     map[string]any{"type": "string", "field_type": "url"},
+				},
+			},
+		},
+		"causation": map[string]any{"source": "api"},
+	})
+	if evolveRes.Code != http.StatusOK {
+		t.Fatalf("evolve status=%d body=%s", evolveRes.Code, evolveRes.Body.String())
+	}
+
+	relRes := authRequest(t, handler, http.MethodPost, "/api/v1/kernel/commands", token, map[string]any{
+		"command_id":      "cmd_rel_self",
+		"idempotency_key": "idem_rel_self",
+		"workspace_id":    wsID,
+		"command_type":    "relation_definition.define",
+		"target":          map[string]any{"aggregate_type": "relation_definition"},
+		"preconditions":   []any{map[string]any{"aggregate_type": "object_type", "aggregate_id": typeID, "expected_version": 2}},
+		"payload": map[string]any{
+			"key":                 "parent_task",
+			"from_object_type_id": typeID,
+			"to_object_type_id":   typeID,
+			"cardinality":         "many_to_one",
+			"required":            false,
+		},
+		"causation": map[string]any{"source": "api"},
+	})
+	if relRes.Code != http.StatusOK {
+		t.Fatalf("relation status=%d body=%s", relRes.Code, relRes.Body.String())
+	}
+
+	schemaRes := authRequest(t, handler, http.MethodGet, "/api/v1/workspaces/"+wsID+"/schema", token, nil)
+	if schemaRes.Code != http.StatusOK {
+		t.Fatalf("schema status=%d body=%s", schemaRes.Code, schemaRes.Body.String())
+	}
+	schemaBody := schemaRes.Body.String()
+	for _, expected := range []string{`"field_type":"select"`, `"field_type":"multi_select"`, `"field_type":"date"`, `"field_type":"url"`, `"key":"parent_task"`, `"tables":[`, `"columns":[`, `"relations":[`, `"links":[`} {
+		if !strings.Contains(schemaBody, expected) {
+			t.Fatalf("schema response missing %s: %s", expected, schemaBody)
+		}
+	}
+
+	revRes := authRequest(t, handler, http.MethodGet, "/api/v1/workspaces/"+wsID+"/object-types/"+typeID+"/schema-revisions", token, nil)
+	if revRes.Code != http.StatusOK || !strings.Contains(revRes.Body.String(), `"field_type":"multi_select"`) {
+		t.Fatalf("schema-revisions status=%d body=%s", revRes.Code, revRes.Body.String())
+	}
+
+	createBody, _ := json.Marshal(map[string]any{
+		"title":           "Task 1",
+		"values":          map[string]any{"priority": "high", "tags": []any{"a"}, "due": "2026-12-01", "link": "https://example.com"},
+		"idempotency_key": "idem_create_task_1",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+wsID+"/object-types/"+typeID+"/objects", bytes.NewReader(createBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Attempt-ID", "att_123")
+	req.Header.Set("X-Causation-Event-ID", "evt_456")
+	createRes := httptest.NewRecorder()
+	handler.ServeHTTP(createRes, req)
+	if createRes.Code != http.StatusOK {
+		t.Fatalf("create status=%d body=%s", createRes.Code, createRes.Body.String())
+	}
+	var createOut struct {
+		CommandID string `json:"command_id"`
+		Aggregate struct {
+			ID string `json:"id"`
+		} `json:"aggregate"`
+	}
+	if err := json.Unmarshal(createRes.Body.Bytes(), &createOut); err != nil {
+		t.Fatal(err)
+	}
+
+	var causationJSON string
+	if err := db.DB().QueryRow(`SELECT causation_json FROM command_ledger WHERE workspace_id=? AND command_id=?`, wsID, createOut.CommandID).Scan(&causationJSON); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(causationJSON, `"attempt_id":"att_123"`) || !strings.Contains(causationJSON, `"event_id":"evt_456"`) {
+		t.Fatalf("expected causation headers in ledger: %s", causationJSON)
+	}
+
+	transBody, _ := json.Marshal(map[string]any{
+		"to_state":         "done",
+		"reason":           "completed",
+		"expected_version": 1,
+		"idempotency_key":  "idem_move_task_1",
+	})
+	transReq := httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+wsID+"/object-types/"+typeID+"/objects/"+createOut.Aggregate.ID+"/transition", bytes.NewReader(transBody))
+	transReq.Header.Set("Content-Type", "application/json")
+	transReq.Header.Set("X-Attempt-ID", "att_move_1")
+	transRes := httptest.NewRecorder()
+	handler.ServeHTTP(transRes, transReq)
+	if transRes.Code != http.StatusOK || !strings.Contains(transRes.Body.String(), `"outcome":"applied"`) {
+		t.Fatalf("transition status=%d body=%s", transRes.Code, transRes.Body.String())
+	}
+	readRes := authRequest(t, handler, http.MethodGet, "/api/v1/workspaces/"+wsID+"/objects/"+createOut.Aggregate.ID, token, nil)
+	if readRes.Code != http.StatusOK || !strings.Contains(readRes.Body.String(), `"state_key":"done"`) {
+		t.Fatalf("read after transition status=%d body=%s", readRes.Code, readRes.Body.String())
 	}
 }

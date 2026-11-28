@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -194,6 +195,9 @@ func (s *Server) listTypedObjects(w http.ResponseWriter, r *http.Request) {
 type typedObjectBody struct {
 	Title           string         `json:"title"`
 	Values          map[string]any `json:"values"`
+	ToState         string         `json:"to_state"`
+	Reason          string         `json:"reason"`
+	Force           bool           `json:"force"`
 	IdempotencyKey  string         `json:"idempotency_key"`
 	ExpectedVersion int64          `json:"expected_version"`
 }
@@ -221,7 +225,7 @@ func (s *Server) createTypedObject(w http.ResponseWriter, r *http.Request) {
 		payloadValue["values"] = body.Values
 	}
 	payload, _ := json.Marshal(payloadValue)
-	s.executeTypedObjectCommand(w, r, kernel.Command{IdempotencyKey: body.IdempotencyKey, WorkspaceID: workspace, CommandType: "object.create", Target: kernel.Target{AggregateType: "object_instance"}, Preconditions: []kernel.Precondition{}, Payload: payload, Causation: kernel.Causation{Source: "api"}})
+	s.executeTypedObjectCommand(w, r, kernel.Command{IdempotencyKey: body.IdempotencyKey, WorkspaceID: workspace, CommandType: "object.create", Target: kernel.Target{AggregateType: "object_instance"}, Preconditions: []kernel.Precondition{}, Payload: payload, Causation: requestCausation(r)})
 }
 
 func (s *Server) updateTypedObject(w http.ResponseWriter, r *http.Request) {
@@ -241,6 +245,25 @@ func (s *Server) updateTypedObject(w http.ResponseWriter, r *http.Request) {
 		payload["values"] = body.Values
 	}
 	s.typedObjectCommand(w, r, body, "object.update", payload)
+}
+
+func (s *Server) transitionTypedObject(w http.ResponseWriter, r *http.Request) {
+	var body typedObjectBody
+	if !decodeTypedObjectBody(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.IdempotencyKey) == "" || body.ExpectedVersion < 1 || strings.TrimSpace(body.ToState) == "" {
+		problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "idempotency_key, positive expected_version, and to_state are required")
+		return
+	}
+	payload := map[string]any{"to_state": body.ToState}
+	if strings.TrimSpace(body.Reason) != "" {
+		payload["reason"] = body.Reason
+	}
+	if body.Force {
+		payload["force"] = true
+	}
+	s.typedObjectCommand(w, r, body, "object.move", payload)
 }
 
 func (s *Server) archiveTypedObject(w http.ResponseWriter, r *http.Request) {
@@ -346,7 +369,128 @@ func (s *Server) typedObjectCommand(w http.ResponseWriter, r *http.Request, body
 		return
 	}
 	payload, _ := json.Marshal(payloadValue)
-	s.executeTypedObjectCommand(w, r, kernel.Command{IdempotencyKey: body.IdempotencyKey, WorkspaceID: workspace, CommandType: commandType, Target: kernel.Target{AggregateType: "object_instance", AggregateID: &objectID}, Preconditions: []kernel.Precondition{{AggregateType: "object_instance", AggregateID: objectID, ExpectedVersion: body.ExpectedVersion}}, Payload: payload, Causation: kernel.Causation{Source: "api"}})
+	s.executeTypedObjectCommand(w, r, kernel.Command{IdempotencyKey: body.IdempotencyKey, WorkspaceID: workspace, CommandType: commandType, Target: kernel.Target{AggregateType: "object_instance", AggregateID: &objectID}, Preconditions: []kernel.Precondition{{AggregateType: "object_instance", AggregateID: objectID, ExpectedVersion: body.ExpectedVersion}}, Payload: payload, Causation: requestCausation(r)})
+}
+
+func requestCausation(r *http.Request) kernel.Causation {
+	c := kernel.Causation{Source: "api"}
+	applyCausationHeaders(r, &c)
+	return c
+}
+
+func applyCausationHeaders(r *http.Request, causation *kernel.Causation) {
+	if causation.AttemptID == nil {
+		if v := strings.TrimSpace(r.Header.Get("X-Attempt-ID")); v != "" {
+			causation.AttemptID = &v
+		}
+	}
+	if causation.EventID == nil {
+		if v := strings.TrimSpace(r.Header.Get("X-Causation-Event-ID")); v != "" {
+			causation.EventID = &v
+		}
+	}
+}
+
+func (s *Server) workspaceSchema(w http.ResponseWriter, r *http.Request) {
+	workspace := r.PathValue("workspace_id")
+	typeRows, err := s.store.ReadRows(r.Context(), store.ReadLocal, `SELECT id,key,singular,plural,schema_version,field_schema_json,relation_schema_json,state_machine_id,version FROM object_types WHERE workspace_id=? AND archived_at IS NULL ORDER BY key`, workspace)
+	if err != nil {
+		dbError(w, err)
+		return
+	}
+	defer typeRows.Close()
+	tables := []any{}
+	for typeRows.Next() {
+		var id, key, singular, plural, field, relation string
+		var schemaVersion, version int64
+		var state sql.NullString
+		if err := typeRows.Scan(&id, &key, &singular, &plural, &schemaVersion, &field, &relation, &state, &version); err != nil {
+			dbError(w, err)
+			return
+		}
+		var fieldSchema map[string]any
+		_ = json.Unmarshal([]byte(field), &fieldSchema)
+		table := map[string]any{
+			"id":               id,
+			"key":              key,
+			"singular":         singular,
+			"plural":           plural,
+			"schema_version":   schemaVersion,
+			"version":          version,
+			"field_schema":     raw(field),
+			"relation_schema":  raw(relation),
+			"state_machine_id": nullString(state),
+			"columns":          schemaColumns(fieldSchema),
+		}
+		if machine, ok := fieldSchema["state_machine"]; ok {
+			table["state_machine"] = machine
+		}
+		tables = append(tables, table)
+	}
+	if err := typeRows.Err(); err != nil {
+		dbError(w, err)
+		return
+	}
+
+	relRows, err := s.store.ReadRows(r.Context(), store.ReadLocal, `SELECT id,key,version,from_object_type_id,to_object_type_id,cardinality,required FROM relation_definitions WHERE workspace_id=? AND archived_at IS NULL ORDER BY key,id`, workspace)
+	if err != nil {
+		dbError(w, err)
+		return
+	}
+	defer relRows.Close()
+	relations := []any{}
+	for relRows.Next() {
+		var id, key, from, to, cardinality string
+		var version int64
+		var required int
+		if err := relRows.Scan(&id, &key, &version, &from, &to, &cardinality, &required); err != nil {
+			dbError(w, err)
+			return
+		}
+		relations = append(relations, map[string]any{
+			"id":                  id,
+			"key":                 key,
+			"version":             version,
+			"from_object_type_id": from,
+			"to_object_type_id":   to,
+			"cardinality":         cardinality,
+			"required":            required == 1,
+		})
+	}
+	if err := relRows.Err(); err != nil {
+		dbError(w, err)
+		return
+	}
+	write(w, http.StatusOK, map[string]any{"workspace_id": workspace, "tables": tables, "relations": relations, "links": relations})
+}
+
+func schemaColumns(fieldSchema map[string]any) []map[string]any {
+	props, _ := fieldSchema["properties"].(map[string]any)
+	requiredSet := map[string]bool{}
+	if req, ok := fieldSchema["required"].([]any); ok {
+		for _, item := range req {
+			if name, ok := item.(string); ok {
+				requiredSet[name] = true
+			}
+		}
+	}
+	names := make([]string, 0, len(props))
+	for name := range props {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	columns := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		prop, _ := props[name].(map[string]any)
+		col := map[string]any{"name": name, "required": requiredSet[name]}
+		for _, key := range []string{"type", "field_type", "format", "enum", "items", "uniqueItems", "readOnly"} {
+			if val, exists := prop[key]; exists {
+				col[key] = val
+			}
+		}
+		columns = append(columns, col)
+	}
+	return columns
 }
 
 func (s *Server) executeTypedObjectCommand(w http.ResponseWriter, r *http.Request, command kernel.Command) {
