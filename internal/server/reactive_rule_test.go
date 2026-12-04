@@ -92,6 +92,61 @@ func TestReactiveRuleCannotForceObjectMove(t *testing.T) {
 					}
 				})
 			}
+			t.Run("recover-applied-force", func(t *testing.T) {
+				object := execute("recovery-object", "object.create", "object_instance", map[string]any{"object_type_key": "requests", "title": "Recovery", "values": map[string]any{}})
+				candidate := reactiveRuleCandidate{workspaceID: "wks_1", ruleID: "rule", revisionID: "revision", automationID: "auto", principalID: "dev", eventID: "recovery", eventType: "object.created", aggregateType: "object_instance", aggregateID: object.Aggregate.ID, aggregateVersion: 1, payload: map[string]any{}, causation: map[string]any{"source": "api"}, trigger: map[string]any{"source": "kernel_canonical_event", "event_type": "object.created"}, predicate: map[string]any{"===": []any{1, 1}}, limits: map[string]any{"max_recursion_depth": 1, "max_emits_per_minute": 100, "max_emits_per_hour": 100, "max_pending_dispatches": 100}, action: map[string]any{"action_id": "move", "command_type": "object.move", "target_template": map[string]any{"aggregate_type": "object_instance", "aggregate_id": object.Aggregate.ID}, "preconditions_template": []any{map[string]any{"aggregate_type": "object_instance", "aggregate_id": object.Aggregate.ID, "expected_version": 1}}, "payload_template": map[string]any{"to_state": "blocked", "force": true}}}
+				if err := handler.evaluateReactiveRule(ctx, candidate); err != nil {
+					t.Fatal(err)
+				}
+				var raw string
+				if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT evaluation_json FROM reactive_rule_evaluations WHERE triggering_event_id='recovery'`).Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				var evaluation struct {
+					PrincipalID string         `json:"principal_id"`
+					Command     kernel.Command `json:"command"`
+				}
+				if err := json.Unmarshal([]byte(raw), &evaluation); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := handler.kernel.Execute(ctx, evaluation.PrincipalID, evaluation.Command); err != nil {
+					t.Fatal(err)
+				}
+				if err := handler.dispatchReactiveRules(ctx); err != nil {
+					t.Fatal(err)
+				}
+				var status, code, state string
+				var version int64
+				if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT dispatch_status,COALESCE(last_dispatch_error_code,'') FROM reactive_rule_evaluations WHERE triggering_event_id='recovery'`).Scan(&status, &code); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT state_key,version FROM object_instances WHERE id=?`, object.Aggregate.ID).Scan(&state, &version); err != nil {
+					t.Fatal(err)
+				}
+				if status != "applied" || code != "" || state != "blocked" || version != 2 {
+					t.Fatalf("status=%s code=%s state=%s version=%d", status, code, state, version)
+				}
+				evaluation.Command.Payload = json.RawMessage(`{"to_state":"approved","force":true}`)
+				altered, err := json.Marshal(evaluation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Exec(ctx, "conflicting-replay", `UPDATE reactive_rule_evaluations SET evaluation_json=?,dispatch_status='pending' WHERE triggering_event_id='recovery'`, string(altered)); err != nil {
+					t.Fatal(err)
+				}
+				if err := handler.dispatchReactiveRules(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT dispatch_status,COALESCE(last_dispatch_error_code,'') FROM reactive_rule_evaluations WHERE triggering_event_id='recovery'`).Scan(&status, &code); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT state_key,version FROM object_instances WHERE id=?`, object.Aggregate.ID).Scan(&state, &version); err != nil {
+					t.Fatal(err)
+				}
+				if status != "rejected" || code != "idempotency_conflict" || state != "blocked" || version != 2 {
+					t.Fatalf("conflict status=%s code=%s state=%s version=%d", status, code, state, version)
+				}
+			})
 		})
 	}
 }
