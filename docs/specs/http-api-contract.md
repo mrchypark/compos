@@ -1,7 +1,7 @@
 # HTTP API Contract
 
-The Go server exposes a small command-first HTTP API. Business mutations go
-through the Kernel command endpoint only.
+The Go server exposes a command-first HTTP API. Business mutations are executed
+by the Kernel, including those submitted through typed object routes.
 
 The current Work read projection is:
 
@@ -25,8 +25,7 @@ It returns the pinned Task revision and spec, owner, context, projected status,
 current assignee, submissions, Function/Agent/Workflow executions, active invocation
 ids, timestamps, stream version, and immutable Journal facts. Status is replayed
 as `open`, `assigned`, `running`, `awaiting_review`, `completed`, or `cancelled`;
-it is never stored as mutable TaskRun state. All writes still use the Kernel
-command endpoint.
+it is never stored as mutable TaskRun state.
 
 Task revisions published with `spec.publish` require `name`, `goal`, object
 `input_schema`, object `output_schema`, and `completion`. Supported completion
@@ -237,6 +236,15 @@ HTTP route accepts credential-free requests and records the fixed principal
 `local`. Access restriction and caller authentication belong to the deployment
 network boundary. No `/api/v1/auth/*`, membership, or capability endpoints exist.
 
+For a restricted public deployment, an external gateway must authenticate and
+authorize callers and deny requests by default, allowing only explicitly approved
+methods, paths, workspaces, and operations. Block direct access to Compos so callers
+cannot bypass the gateway. Fixed command routes are not a complete allowlist:
+the general command endpoint, typed object routes, workspace provisioning, adapter
+and internal routes, and other read and write paths also exist. The gateway must
+account for every reachable route, including reads and alternate routes to the
+same mutation. Workspace IDs, request fields, and actor context are not credentials.
+
 ## Idempotency keys
 
 Clients must generate a unique idempotency key for each intended operation and
@@ -313,7 +321,7 @@ POST /api/v1/kernel/commands
 Content-Type: application/json
 ```
 
-This endpoint is the Kernel execution boundary for API callers. Embedded Rhiza
+This general endpoint accepts a command envelope from API callers. Embedded Rhiza
 owns HA replication and recovery; the server does not expose command-log repair
 or confirmed-replay endpoints.
 
@@ -349,6 +357,27 @@ Request:
   }
 }
 ```
+
+### Workspace-scoped fixed command routes
+
+```text
+POST /api/v1/workspaces/{workspace_id}/commands/{command_type}
+```
+
+There is one literal route for each of the 23 public commands in the
+[command registry](command-registry.md#reader-facing-command-index), such as
+`/api/v1/workspaces/wks_1/commands/object.create`. The route segment is a
+registered command name, not a generic command dispatcher. Unknown names and the
+internal commands `function.record_result`, `agent.record_result`,
+`workflow.complete`, and `work.record_deadline` have no fixed route (404).
+The general endpoint rejects those four internal commands with 403.
+
+The body is the same command envelope as above. `workspace_id` is required and
+must exactly match the path; `command_type` may be omitted or empty, but if
+supplied it must match the route. A mismatch returns 400. The route supplies the
+command type and applies the same Kernel validation, preconditions, idempotency,
+receipts, and causation headers as the general endpoint. Both endpoints reject
+`object.move` with `payload.force: true` with 400.
 
 ## Update Object
 
@@ -474,6 +503,43 @@ HTTP mapping:
 - `422 schema_mismatch`
 - `503 quorum_unavailable`
 
+## Typed Object Collections
+
+Both route families address the same objects and use the same handlers:
+
+```text
+/api/v1/workspaces/{workspace_id}/collections/{object_key}
+/api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects
+```
+
+For either collection path, the supported operations are `GET` and `POST` on
+the collection, `PATCH` and `DELETE` on `/{object_id}`, and `POST` on
+`/{object_id}/transition`. The key is the object type's defined `key`, resolved
+within the path workspace to an active type; a missing or archived key returns
+404. The ID routes remain available. An object outside the indicated workspace
+or type cannot be changed through that path and returns 404.
+
+Collection `GET` requires exactly one `filter`, such as
+`(id = "obj_a" || id = "obj_b")` or `(1 = 0)`; URL-encode it in the query.
+Two such groups may be joined by `&&` to intersect them. A group accepts at most
+199 IDs; two groups together accept at most 200. The filter is limited to 65536
+bytes. `limit` defaults to 50 and is bounded to
+1–100; `offset` defaults to 0. Results include `data`, `page.next_cursor`, and
+`canonical_stale_bounded` consistency.
+
+Writes accept a JSON body of at most 1 MiB; unknown or duplicate fields are
+rejected. Create requires `title` and `idempotency_key` and accepts `values`.
+Update requires `idempotency_key`, a positive `expected_version`, and `title`
+or `values`. Transition requires `idempotency_key`, a positive
+`expected_version`, and `to_state`; `reason` is optional and `force: true`
+returns 400. Delete requires `idempotency_key` and a positive `expected_version`
+and archives the object. These writes execute the corresponding Kernel commands,
+so validation, preconditions and idempotency apply across both route families.
+
+`GET /api/v1/workspaces/{workspace_id}/schema` includes `object_routes.id` and
+`object_routes.key` on each table: each is a list of method/path pairs for the
+five operations above, with `{object_id}` left as a path placeholder.
+
 ## Read Object
 
 ```text
@@ -515,7 +581,7 @@ or transform historical payloads.
 GET /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/schema-revisions?limit=50&before=4
 ```
 
-Workspace members can retrieve every immutable schema revision through bounded
+Callers can retrieve every immutable schema revision through bounded
 pages. `limit` defaults to 50 and must be from 1 through 100. `before` is an
 optional exclusive `schema_version` cursor. Results are ordered by descending
 `schema_version`; `page.next_cursor` is the next `before` value or `null` when
@@ -671,13 +737,11 @@ Response:
 {
   "commands": [
     {
-      "command_type": "object.create",
       "wire_name": "object.create",
       "payload_schema": {},
       "allowed_target_aggregate_types": ["object_instance"],
       "target_aggregate_id": "must_be_null",
       "required_preconditions": [],
-      "authorization_policy": "...",
       "idempotency_behavior": "...",
       "emitted_events": ["object.created"]
     }
@@ -687,7 +751,7 @@ Response:
 
 This is a response-shape example only. `GET /api/v1/kernel/command-registry`
 serializes `Registry()` from `internal/kernel/registry.go`
-and is authoritative for the registered command list, schemas, policies,
+and is authoritative for the registered command list, schemas,
 preconditions, action allowlist flags, and emitted events. See
 `command-registry.md` for reader-facing registry notes. The endpoint is
 read-only registry metadata. It is not workspace-specific and does not expose
