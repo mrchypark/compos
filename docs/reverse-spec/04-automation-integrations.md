@@ -147,7 +147,7 @@ Dispatcher는 pending callback 환원 후 outbox 전송을 수행하고 1초 tic
 
 ### 7.1 입력·principal·식별
 
-`POST /internal/v1/conductor/callbacks`는 Compos가 incoming credential을 검증하지 않는다. callback evidence의 invocation·handler·terminal 상태 검사는 유지한다. network 경계는 배포 gateway가 제한해야 한다. body 제한은 8 MiB다. [route](../../internal/server/server.go#L90), [검증](../../internal/server/conductor.go#L61).
+`POST /internal/v1/callbacks`는 Compos가 incoming credential을 검증하지 않는다. callback evidence의 invocation·handler·terminal 상태 검사는 유지한다. network 경계는 배포 gateway가 제한해야 한다. body 제한은 8 MiB다. [route](../../internal/server/server.go#L90), [검증](../../internal/server/conductor.go#L61).
 
 | 필드 | 입력 계약 |
 | --- | --- |

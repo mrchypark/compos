@@ -1218,8 +1218,8 @@ func invokeFunction(ctx context.Context, tx store.Tx, principal string, c Comman
 	switch commandType {
 	case "object.move":
 		innerPayload["to_state"] = binding["to_state"]
-		if force, ok := binding["force"].(bool); ok {
-			innerPayload["force"] = force
+		if force, _ := binding["force"].(bool); force {
+			return effect{}, reject("forbidden", "kernel function cannot force an object move")
 		}
 	case "object.update":
 		if title, exists := input["title"]; exists {

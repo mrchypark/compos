@@ -401,7 +401,7 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 	}
 	call := func(body map[string]any) *httptest.ResponseRecorder {
 		payload, _ := json.Marshal(body)
-		req := httptest.NewRequest(http.MethodPost, "/internal/v1/conductor/callbacks", strings.NewReader(string(payload)))
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/callbacks", strings.NewReader(string(payload)))
 		recorder := httptest.NewRecorder()
 		server.ServeHTTP(recorder, req)
 		return recorder
@@ -518,7 +518,7 @@ func TestRhizaConductorCallbackRejectsChangedReducedCallback(t *testing.T) {
 	}
 	call := func(body map[string]any) *httptest.ResponseRecorder {
 		payload, _ := json.Marshal(body)
-		req := httptest.NewRequest(http.MethodPost, "/internal/v1/conductor/callbacks", strings.NewReader(string(payload)))
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/callbacks", strings.NewReader(string(payload)))
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, req)
 		return response
@@ -602,7 +602,7 @@ func TestConductorEquivalentInvalidResultConvergesAfterKernelNormalization(t *te
 	}
 	call := func(body map[string]any) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(body)
-		req := httptest.NewRequest(http.MethodPost, "/internal/v1/conductor/callbacks", strings.NewReader(string(raw)))
+		req := httptest.NewRequest(http.MethodPost, "/internal/v1/callbacks", strings.NewReader(string(raw)))
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
 		return response

@@ -72,13 +72,19 @@ func (s *Server) routes() {
 		write(w, 200, map[string]any{"commands": kernel.Registry()})
 	})
 	s.mux.HandleFunc("POST /api/v1/kernel/commands", s.submitCommand)
+	for _, definition := range kernel.Registry() {
+		commandType := definition.WireName
+		s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/commands/"+commandType, func(w http.ResponseWriter, r *http.Request) {
+			s.submitFixedCommand(w, r, commandType)
+		})
+	}
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/command-surface", s.commandSurface)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/schema", s.workspaceSchema)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/definitions", s.listDefinitions)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/definitions/{revision_id}", s.readDefinition)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects/{object_id}/relations", s.listObjectRelations)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/adapter/inbound-events", s.appendAdapterEvent)
-	s.mux.HandleFunc("POST /internal/v1/conductor/callbacks", s.appendConductorCallback)
+	s.mux.HandleFunc("POST /internal/v1/callbacks", s.appendConductorCallback)
 	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/schema", s.conductorObjectSchema)
 	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/records/{record_id}", s.conductorObjectRecord)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects/{object_id}", s.readObject)
@@ -88,6 +94,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PATCH /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}", s.updateTypedObject)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}/transition", s.transitionTypedObject)
 	s.mux.HandleFunc("DELETE /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}", s.archiveTypedObject)
+	s.registerObjectKeyRoutes()
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/objects", s.batchObjects)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/work", s.listHumanWork)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/work/{stream_id}", s.readWork)
@@ -277,12 +284,35 @@ func schemaRevisionDigest(version int64, field, relation, state string) string {
 }
 
 func (s *Server) submitCommand(w http.ResponseWriter, r *http.Request) {
+	s.submitFixedCommand(w, r, "")
+}
+
+func (s *Server) submitFixedCommand(w http.ResponseWriter, r *http.Request, commandType string) {
 	var c kernel.Command
 	if !decodeLimit(w, r, &c, 8<<20) {
 		return
 	}
-	if c.CommandType == "function.record_result" || c.CommandType == "agent.record_result" || c.CommandType == "workflow.complete" {
-		problem(w, http.StatusForbidden, "forbidden", "protocol", false, "internal runtime completion commands are not accepted on the public command endpoint")
+	if commandType != "" {
+		if c.WorkspaceID != r.PathValue("workspace_id") {
+			problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "workspace_id does not match the endpoint")
+			return
+		}
+		if c.CommandType != "" && c.CommandType != commandType {
+			problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "command_type does not match the endpoint")
+			return
+		}
+		c.CommandType = commandType
+	}
+	if c.CommandType == "object.move" {
+		var payload map[string]json.RawMessage
+		var force bool
+		if json.Unmarshal(c.Payload, &payload) == nil && json.Unmarshal(payload["force"], &force) == nil && force {
+			problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "force is not allowed on a normal move")
+			return
+		}
+	}
+	if c.CommandType == "function.record_result" || c.CommandType == "agent.record_result" || c.CommandType == "workflow.complete" || c.CommandType == "work.record_deadline" {
+		problem(w, http.StatusForbidden, "forbidden", "protocol", false, "internal commands are not accepted on the public command endpoint")
 		return
 	}
 	applyCausationHeaders(r, &c.Causation)

@@ -134,6 +134,12 @@ func ValidateCommand(c Command) error {
 	if err := validateSchema("payload", payload, d.PayloadSchema, 0); err != nil {
 		return err
 	}
+	if c.CommandType == "object_type.define" {
+		key := payload.(map[string]any)["key"].(string)
+		if key == "" || key == "." || key == ".." {
+			return reject("schema_mismatch", "payload.key must not be empty, . or ..")
+		}
+	}
 	return validateCredentialRevisionLiteral(c)
 }
 

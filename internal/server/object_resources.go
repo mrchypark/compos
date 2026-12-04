@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,39 @@ import (
 	"github.com/mrchypark/compos/internal/kernel"
 	"github.com/mrchypark/compos/internal/store"
 )
+
+func (s *Server) registerObjectKeyRoutes() {
+	base := "/api/v1/workspaces/{workspace_id}/collections/{object_key}"
+	for _, route := range []struct {
+		pattern string
+		handler http.HandlerFunc
+	}{
+		{"GET " + base, s.listTypedObjects},
+		{"POST " + base, s.createTypedObject},
+		{"PATCH " + base + "/{object_id}", s.updateTypedObject},
+		{"POST " + base + "/{object_id}/transition", s.transitionTypedObject},
+		{"DELETE " + base + "/{object_id}", s.archiveTypedObject},
+	} {
+		s.mux.HandleFunc(route.pattern, s.resolveObjectKey(route.handler))
+	}
+}
+
+func (s *Server) resolveObjectKey(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var id string
+		err := s.store.ReadRow(r.Context(), store.ReadLinearizable, `SELECT id FROM object_types WHERE workspace_id=? AND key=? AND archived_at IS NULL`, r.PathValue("workspace_id"), r.PathValue("object_key")).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			problem(w, http.StatusNotFound, "not_found", "request", false, "object type not found")
+			return
+		}
+		if err != nil {
+			dbError(w, err)
+			return
+		}
+		r.SetPathValue("object_type_id", id)
+		next(w, r)
+	}
+}
 
 const (
 	maxRecordScopeIDs   = 199
@@ -252,6 +286,10 @@ func (s *Server) transitionTypedObject(w http.ResponseWriter, r *http.Request) {
 	if !decodeTypedObjectBody(w, r, &body) {
 		return
 	}
+	if body.Force {
+		problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "force is not allowed on a normal move")
+		return
+	}
 	if strings.TrimSpace(body.IdempotencyKey) == "" || body.ExpectedVersion < 1 || strings.TrimSpace(body.ToState) == "" {
 		problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "idempotency_key, positive expected_version, and to_state are required")
 		return
@@ -259,9 +297,6 @@ func (s *Server) transitionTypedObject(w http.ResponseWriter, r *http.Request) {
 	payload := map[string]any{"to_state": body.ToState}
 	if strings.TrimSpace(body.Reason) != "" {
 		payload["reason"] = body.Reason
-	}
-	if body.Force {
-		payload["force"] = true
 	}
 	s.typedObjectCommand(w, r, body, "object.move", payload)
 }
@@ -421,6 +456,7 @@ func (s *Server) workspaceSchema(w http.ResponseWriter, r *http.Request) {
 			"relation_schema":  raw(relation),
 			"state_machine_id": nullString(state),
 			"columns":          schemaColumns(fieldSchema),
+			"object_routes":    objectRoutes(workspace, id, key),
 		}
 		if machine, ok := fieldSchema["state_machine"]; ok {
 			table["state_machine"] = machine
@@ -462,6 +498,24 @@ func (s *Server) workspaceSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, http.StatusOK, map[string]any{"workspace_id": workspace, "tables": tables, "relations": relations, "links": relations})
+}
+
+func objectRoutes(workspace, id, key string) map[string]any {
+	base := "/api/v1/workspaces/" + url.PathEscape(workspace)
+	routes := func(collection string) []map[string]string {
+		return []map[string]string{
+			{"method": "GET", "path": collection},
+			{"method": "POST", "path": collection},
+			{"method": "PATCH", "path": collection + "/{object_id}"},
+			{"method": "POST", "path": collection + "/{object_id}/transition"},
+			{"method": "DELETE", "path": collection + "/{object_id}"},
+		}
+	}
+	result := map[string]any{"id": routes(base + "/object-types/" + url.PathEscape(id) + "/objects")}
+	if key != "" && key != "." && key != ".." {
+		result["key"] = routes(base + "/collections/" + url.PathEscape(key))
+	}
+	return result
 }
 
 func schemaColumns(fieldSchema map[string]any) []map[string]any {

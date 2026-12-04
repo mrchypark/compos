@@ -165,7 +165,7 @@ work.route의 participant는 정확히 `kind`, `id`를 받는다. kind는 `human
 | `GET …/work` | 모든 human 참여자에게 배정된 미완료 Work를 반환하며 실제 참여자 ID를 표시한다. 최신 배정·미제출 조건은 `workflow_route_id`별로 검사한다. terminal Work는 제외한다. `limit` 기본 50/범위 1~100, `offset` 기본 0이며 전체 Work 목록이 아니다. |
 | `GET …/work/{stream_id}` | Journal과 Task spec으로 상세를 계산한다. facts가 없으면 404다. task, context, version, status, owner, assignee, assignments, handoffs, submissions, executions, 활성 ID 목록, completion/cancellation/deadline, facts를 반환한다. |
 | `GET …/events` | `domain.event.emitted`를 created_at/id 순으로 최대 1,000개 조회한다. 범용 Journal 조회 API는 아니다. |
-| `POST /internal/v1/conductor/callbacks` | 외부 결과를 수신하고 callback evidence와 내부 결과 command로 환원한다. 일반 사용자 command endpoint와 다르다. |
+| `POST /internal/v1/callbacks` | 외부 결과를 수신하고 callback evidence와 내부 결과 command로 환원한다. 일반 사용자 command endpoint와 다르다. |
 
 Definition 조회는 `ReadLocal`과 `canonical_stale_bounded` consistency를 사용한다. Work 읽기도 `ReadLocal`을 사용한다. 이를 모든 요청이 quorum의 최신 상태를 읽는다는 보장으로 확대하지 않는다. Work 상세의 Journal 조회와 spec 조회는 별도 읽기이며 하나의 읽기 snapshot으로 묶는 트랜잭션은 이 handler에 없다.
 

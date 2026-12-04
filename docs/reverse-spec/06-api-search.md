@@ -19,7 +19,7 @@
 | GET `W/definitions/{revision_id}` | 고정 정의 revision |
 | GET `W/objects/{object_id}/relations` | 객체 관계 목록 |
 | POST `W/adapter/inbound-events` | 외부 수신 증거 저장 |
-| POST `/internal/v1/conductor/callbacks` | Conductor 실행 결과 수신 |
+| POST `/internal/v1/callbacks` | Conductor 실행 결과 수신 |
 | GET `/v1/connector/objects/{object_key}/schema` | connector schema |
 | GET `/v1/connector/objects/{object_key}/records/{record_id}` | connector record |
 | GET `W/objects/{object_id}` | 객체 단건 조회 |

@@ -255,15 +255,8 @@ func (e *Executor) prepareRhiza(ctx context.Context, principal string, c Command
 		return nil, reject("precondition_failed", "workspace does not exist")
 	}
 	statements = append(statements, rhiza.SQLStatement{SQL: `SELECT 1 FROM workspaces WHERE id=?`, Args: []any{c.WorkspaceID}, WantRows: true, ExpectedReturnedRows: &one})
-	d, _ := definition(c.CommandType)
-	for _, required := range d.RequiredPreconditions {
-		found := false
-		for _, precondition := range c.Preconditions {
-			found = found || precondition.AggregateType == required
-		}
-		if !found {
-			return nil, reject("precondition_failed", c.CommandType+" requires a "+required+" precondition")
-		}
+	if err := checkRequiredPreconditions(c); err != nil {
+		return nil, err
 	}
 	for _, precondition := range c.Preconditions {
 		if precondition.AggregateType == "object_instance" && e.workObjects[precondition.AggregateID] != nil {
