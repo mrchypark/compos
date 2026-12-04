@@ -252,6 +252,10 @@ func (s *Server) transitionTypedObject(w http.ResponseWriter, r *http.Request) {
 	if !decodeTypedObjectBody(w, r, &body) {
 		return
 	}
+	if body.Force {
+		problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "force is not allowed on a normal move")
+		return
+	}
 	if strings.TrimSpace(body.IdempotencyKey) == "" || body.ExpectedVersion < 1 || strings.TrimSpace(body.ToState) == "" {
 		problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "idempotency_key, positive expected_version, and to_state are required")
 		return
@@ -259,9 +263,6 @@ func (s *Server) transitionTypedObject(w http.ResponseWriter, r *http.Request) {
 	payload := map[string]any{"to_state": body.ToState}
 	if strings.TrimSpace(body.Reason) != "" {
 		payload["reason"] = body.Reason
-	}
-	if body.Force {
-		payload["force"] = true
 	}
 	s.typedObjectCommand(w, r, body, "object.move", payload)
 }
