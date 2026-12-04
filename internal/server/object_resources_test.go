@@ -134,6 +134,68 @@ func TestObjectKeyRoutes(t *testing.T) {
 	}
 }
 
+func TestObjectKeyRoutesSpecialKeys(t *testing.T) {
+	for _, key := range []string{"", ".", "..", "a/b", "~.", "한글"} {
+		t.Run(strconv.Quote(key), func(t *testing.T) {
+			db, handler, execute := newWorkflowTestRuntime(t)
+			typ := execute("special_type", "object_type.define", "object_type", nil, map[string]any{"key": "original", "singular": "Item", "plural": "Items", "field_schema": map[string]any{"type": "object"}})
+			if _, err := db.DB().Exec(`UPDATE object_types SET key=? WHERE id=?`, key, typ.Aggregate.ID); err != nil {
+				t.Fatal(err)
+			}
+			schema := authRequest(t, handler, http.MethodGet, "/api/v1/workspaces/wks_1/schema", "", nil)
+			var discovery struct {
+				Tables []struct {
+					Key    string                                     `json:"key"`
+					Routes map[string][]struct{ Method, Path string } `json:"object_routes"`
+				} `json:"tables"`
+			}
+			if schema.Code != http.StatusOK || json.Unmarshal(schema.Body.Bytes(), &discovery) != nil || len(discovery.Tables) != 1 || discovery.Tables[0].Key != key {
+				t.Fatalf("schema: %d %s", schema.Code, schema.Body.String())
+			}
+			routes := discovery.Tables[0].Routes["key"]
+			if key == "" || key == "." || key == ".." {
+				if _, exists := discovery.Tables[0].Routes["key"]; exists {
+					t.Fatalf("unusable key route advertised: %+v", routes)
+				}
+				routes = discovery.Tables[0].Routes["id"]
+			}
+			if len(routes) != 5 || routes[0].Method != http.MethodGet {
+				t.Fatalf("key routes: %+v", routes)
+			}
+			path := routes[0].Path
+			got := authRequest(t, handler, http.MethodGet, path+"?filter="+url.QueryEscape("(1 = 0)"), "", nil)
+			if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"data":[]`) {
+				t.Fatalf("GET %q: %d %s", path, got.Code, got.Body.String())
+			}
+			created := authRequest(t, handler, http.MethodPost, path, "", map[string]any{"title": "Item", "idempotency_key": "special_create"})
+			if created.Code != http.StatusOK {
+				t.Fatalf("POST %q: %d %s", path, created.Code, created.Body.String())
+			}
+			var receipt struct {
+				Aggregate struct {
+					ID string `json:"id"`
+				} `json:"aggregate"`
+			}
+			if err := json.Unmarshal(created.Body.Bytes(), &receipt); err != nil || receipt.Aggregate.ID == "" {
+				t.Fatalf("create receipt: %s (%v)", created.Body.String(), err)
+			}
+			for _, step := range []struct {
+				index int
+				body  map[string]any
+			}{
+				{2, map[string]any{"title": "Updated", "idempotency_key": "special_update", "expected_version": 1}},
+				{4, map[string]any{"idempotency_key": "special_delete", "expected_version": 2}},
+			} {
+				route := routes[step.index]
+				got := authRequest(t, handler, route.Method, strings.ReplaceAll(route.Path, "{object_id}", receipt.Aggregate.ID), "", step.body)
+				if got.Code != http.StatusOK {
+					t.Fatalf("%s %q: %d %s", route.Method, route.Path, got.Code, got.Body.String())
+				}
+			}
+		})
+	}
+}
+
 func TestParseRecordScope(t *testing.T) {
 	valid := `(id = "obj_a" || id = "obj_b")`
 	ids, err := parseRecordScope(valid)

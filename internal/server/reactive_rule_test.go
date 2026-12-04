@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +13,88 @@ import (
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
 )
+
+func TestReactiveRuleCannotForceObjectMove(t *testing.T) {
+	ctx := context.Background()
+	for _, backend := range []string{"sqlite", "rhiza"} {
+		t.Run(backend, func(t *testing.T) {
+			var db *store.Store
+			var err error
+			if backend == "sqlite" {
+				db, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "reactive.sqlite")})
+			} else {
+				db, err = store.OpenRhiza(ctx, rhiza.Config{ClusterID: "reactive-force", NodeID: "n1", DataDir: t.TempDir()})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			now := "2026-01-01T00:00:00Z"
+			if err := db.Exec(ctx, "test-workspace", `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+				t.Fatal(err)
+			}
+			handler := &Server{store: db, kernel: kernel.NewStoreExecutor(db)}
+			execute := func(id, commandType, aggregateType string, payload any) kernel.Receipt {
+				t.Helper()
+				raw, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				receipt, err := handler.kernel.Execute(ctx, "dev", kernel.Command{CommandID: id, IdempotencyKey: id, WorkspaceID: "wks_1", RequestedActor: &kernel.Actor{Type: "user", ID: "dev"}, CommandType: commandType, Target: kernel.Target{AggregateType: aggregateType}, Preconditions: []kernel.Precondition{}, Payload: raw, Causation: kernel.Causation{Source: "api"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return receipt
+			}
+			execute("type", "object_type.define", "object_type", map[string]any{"key": "requests", "singular": "Request", "plural": "Requests", "field_schema": map[string]any{"type": "object", "additionalProperties": true, "state_machine": map[string]any{"initial": "requested", "transitions": map[string]any{"requested": []any{"approved"}, "approved": []any{}, "blocked": []any{}}}}})
+			object := execute("object", "object.create", "object_instance", map[string]any{"object_type_key": "requests", "title": "Request", "values": map[string]any{}})
+			if err := db.Exec(ctx, "test-rule", `INSERT INTO reactive_rules(id,workspace_id,automation_id,rule_key,name,status,current_revision_id,version,activation_event_cursor,circuit_breaker_status,created_at,updated_at,created_by_principal_id,updated_by_principal_id) VALUES('rule','wks_1','auto','rule','Rule','active','revision',1,'0','closed',?,?,'dev','dev')`, now, now); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Exec(ctx, "test-revision", `INSERT INTO reactive_rule_revisions(id,workspace_id,rule_id,automation_id,definition_schema_version,definition_hash,requested_actor_json,trigger_json,predicates_json,action_json,idempotency_json,limits_json,created_at,created_by_principal_id) VALUES('revision','wks_1','rule','auto',1,'sha256:test','{}','{}','{}','{}','{}','{}',?,'dev')`, now); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				name, state, status, code string
+				force                     any
+			}{
+				{"literal", "blocked", "rejected", "forbidden", true},
+				{"rendered", "blocked", "rejected", "forbidden", map[string]any{"$from": map[string]any{"source": "event.payload", "path": "/force"}}},
+				{"normal-invalid", "blocked", "rejected", "validation_failed", false},
+				{"normal-valid", "approved", "applied", "", false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					candidate := reactiveRuleCandidate{workspaceID: "wks_1", ruleID: "rule", revisionID: "revision", automationID: "auto", principalID: "dev", eventID: tc.name, eventType: "object.created", aggregateType: "object_instance", aggregateID: object.Aggregate.ID, aggregateVersion: 1, payload: map[string]any{"force": true}, causation: map[string]any{"source": "api"}, trigger: map[string]any{"source": "kernel_canonical_event", "event_type": "object.created"}, predicate: map[string]any{"===": []any{1, 1}}, limits: map[string]any{"max_recursion_depth": 1, "max_emits_per_minute": 100, "max_emits_per_hour": 100, "max_pending_dispatches": 100}, action: map[string]any{"action_id": "move", "command_type": "object.move", "target_template": map[string]any{"aggregate_type": "object_instance", "aggregate_id": object.Aggregate.ID}, "preconditions_template": []any{map[string]any{"aggregate_type": "object_instance", "aggregate_id": object.Aggregate.ID, "expected_version": 1}}, "payload_template": map[string]any{"to_state": tc.state, "force": tc.force}}}
+					if err := handler.evaluateReactiveRule(ctx, candidate); err != nil {
+						t.Fatal(err)
+					}
+					if err := handler.dispatchReactiveRules(ctx); err != nil {
+						t.Fatal(err)
+					}
+					var status, gotCode string
+					if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT dispatch_status,COALESCE(last_dispatch_error_code,'') FROM reactive_rule_evaluations WHERE triggering_event_id=?`, tc.name).Scan(&status, &gotCode); err != nil {
+						t.Fatal(err)
+					}
+					if status != tc.status || gotCode != tc.code {
+						t.Fatalf("status=%s code=%s", status, gotCode)
+					}
+					var state string
+					var version int64
+					if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT state_key,version FROM object_instances WHERE id=?`, object.Aggregate.ID).Scan(&state, &version); err != nil {
+						t.Fatal(err)
+					}
+					wantState, wantVersion := "requested", int64(1)
+					if tc.status == "applied" {
+						wantState, wantVersion = "approved", 2
+					}
+					if state != wantState || version != wantVersion {
+						t.Fatalf("state=%s version=%d", state, version)
+					}
+				})
+			}
+		})
+	}
+}
 
 func TestReactiveRuleEmitsOneKernelCommandAndRecoversByEvaluation(t *testing.T) {
 	ctx := context.Background()

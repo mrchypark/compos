@@ -184,7 +184,14 @@ func (s *Server) dispatchReactiveRules(ctx context.Context) error {
 		if err := json.Unmarshal([]byte(item.raw), &evaluation); err != nil {
 			return err
 		}
-		_, commandErr := s.kernel.Execute(ctx, evaluation.PrincipalID, evaluation.Command)
+		var commandErr error
+		var payload map[string]json.RawMessage
+		var force bool
+		if evaluation.Command.CommandType == "object.move" && json.Unmarshal(evaluation.Command.Payload, &payload) == nil && json.Unmarshal(payload["force"], &force) == nil && force {
+			commandErr = &kernel.CommandError{Outcome: "forbidden", Message: "force is not allowed on a normal move"}
+		} else {
+			_, commandErr = s.kernel.Execute(ctx, evaluation.PrincipalID, evaluation.Command)
+		}
 		status, code, detail := "applied", any(nil), any(nil)
 		if commandErr != nil {
 			var rejected *kernel.CommandError

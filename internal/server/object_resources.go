@@ -511,7 +511,11 @@ func objectRoutes(workspace, id, key string) map[string]any {
 			{"method": "DELETE", "path": collection + "/{object_id}"},
 		}
 	}
-	return map[string]any{"id": routes(base + "/object-types/" + url.PathEscape(id) + "/objects"), "key": routes(base + "/collections/" + url.PathEscape(key))}
+	result := map[string]any{"id": routes(base + "/object-types/" + url.PathEscape(id) + "/objects")}
+	if key != "" && key != "." && key != ".." {
+		result["key"] = routes(base + "/collections/" + url.PathEscape(key))
+	}
+	return result
 }
 
 func schemaColumns(fieldSchema map[string]any) []map[string]any {
