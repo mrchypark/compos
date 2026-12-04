@@ -883,7 +883,7 @@ execution. Dispatch acknowledgment is not a terminal Work result.
 ### Conductor terminal callback
 
 ```text
-POST /internal/v1/conductor/callbacks
+POST /internal/v1/callbacks
 ```
 
 The callback must include `callback_id`, `workspace_id`,

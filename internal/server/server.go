@@ -84,7 +84,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/definitions/{revision_id}", s.readDefinition)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects/{object_id}/relations", s.listObjectRelations)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/adapter/inbound-events", s.appendAdapterEvent)
-	s.mux.HandleFunc("POST /internal/v1/conductor/callbacks", s.appendConductorCallback)
+	s.mux.HandleFunc("POST /internal/v1/callbacks", s.appendConductorCallback)
 	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/schema", s.conductorObjectSchema)
 	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/records/{record_id}", s.conductorObjectRecord)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects/{object_id}", s.readObject)
