@@ -149,17 +149,8 @@ func duplicateReceipt(ctx context.Context, tx store.Tx, principal string, c Comm
 }
 
 func checkPreconditions(ctx context.Context, tx store.Tx, c Command, pending ...map[string]*workPendingObject) error {
-	d, _ := definition(c.CommandType)
-	for _, required := range d.RequiredPreconditions {
-		found := false
-		for _, p := range c.Preconditions {
-			if p.AggregateType == required {
-				found = true
-			}
-		}
-		if !found {
-			return reject("precondition_failed", c.CommandType+" requires a "+required+" precondition")
-		}
+	if err := checkRequiredPreconditions(c); err != nil {
+		return err
 	}
 	for _, p := range c.Preconditions {
 		if len(pending) > 0 && p.AggregateType == "object_instance" && pending[0][p.AggregateID] != nil {
@@ -182,6 +173,22 @@ func checkPreconditions(ctx context.Context, tx store.Tx, c Command, pending ...
 		}
 		if version != p.ExpectedVersion {
 			return reject("precondition_failed", "precondition version does not match")
+		}
+	}
+	return nil
+}
+
+func checkRequiredPreconditions(c Command) error {
+	d, _ := definition(c.CommandType)
+	for _, required := range d.RequiredPreconditions {
+		found := false
+		for _, p := range c.Preconditions {
+			if p.AggregateType == required && (required != c.Target.AggregateType || c.Target.AggregateID == nil || p.AggregateID == *c.Target.AggregateID) {
+				found = true
+			}
+		}
+		if !found {
+			return reject("precondition_failed", c.CommandType+" requires a "+required+" precondition")
 		}
 	}
 	return nil
