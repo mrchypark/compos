@@ -94,6 +94,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PATCH /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}", s.updateTypedObject)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}/transition", s.transitionTypedObject)
 	s.mux.HandleFunc("DELETE /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects/{object_id}", s.archiveTypedObject)
+	s.registerObjectKeyRoutes()
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/objects", s.batchObjects)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/work", s.listHumanWork)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/work/{stream_id}", s.readWork)

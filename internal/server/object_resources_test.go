@@ -13,6 +13,127 @@ import (
 	"time"
 )
 
+func TestObjectKeyRoutes(t *testing.T) {
+	db, handler, execute := newWorkflowTestRuntime(t)
+	typ := execute("key_route_type", "object_type.define", "object_type", nil, map[string]any{"key": "key_items", "singular": "Item", "plural": "Items", "field_schema": map[string]any{"type": "object", "state_machine": map[string]any{"initial": "open", "transitions": map[string]any{"open": []any{"done"}, "done": []any{}}}}})
+	execute("key_route_other", "object_type.define", "object_type", nil, map[string]any{"key": "other_items", "singular": "Other", "plural": "Others", "field_schema": map[string]any{"type": "object"}})
+	token := typedObjectAuthFixture(t, handler)
+	base := "/api/v1/workspaces/wks_1"
+	keyPath := base + "/collections/key_items"
+	idPath := base + "/object-types/" + typ.Aggregate.ID + "/objects"
+	schema := authRequest(t, handler, http.MethodGet, base+"/schema", token, nil)
+	for _, value := range []string{keyPath, idPath, `"method":"PATCH"`, `"method":"DELETE"`, "/{object_id}/transition"} {
+		if schema.Code != http.StatusOK || !strings.Contains(schema.Body.String(), value) {
+			t.Fatalf("schema missing %q: %d %s", value, schema.Code, schema.Body.String())
+		}
+	}
+	var discovery struct {
+		Tables []struct {
+			Key    string `json:"key"`
+			Routes map[string][]struct {
+				Method string `json:"method"`
+				Path   string `json:"path"`
+			} `json:"object_routes"`
+		} `json:"tables"`
+	}
+	if err := json.Unmarshal(schema.Body.Bytes(), &discovery); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, table := range discovery.Tables {
+		if table.Key != "key_items" {
+			continue
+		}
+		found = true
+		for kind, path := range map[string]string{"id": idPath, "key": keyPath} {
+			want := map[string]bool{"GET " + path: false, "POST " + path: false, "PATCH " + path + "/{object_id}": false, "POST " + path + "/{object_id}/transition": false, "DELETE " + path + "/{object_id}": false}
+			for _, route := range table.Routes[kind] {
+				entry := route.Method + " " + route.Path
+				if _, ok := want[entry]; !ok || want[entry] {
+					t.Fatalf("unexpected or duplicate %s route %q", kind, entry)
+				}
+				want[entry] = true
+			}
+			for entry, present := range want {
+				if !present {
+					t.Errorf("missing %s route %q", kind, entry)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("declared type missing from schema")
+	}
+	createBody := map[string]any{"title": "Key route", "idempotency_key": "key_create"}
+	created := authRequest(t, handler, http.MethodPost, keyPath, token, createBody)
+	if created.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", created.Code, created.Body.String())
+	}
+	replay := authRequest(t, handler, http.MethodPost, idPath, token, createBody)
+	if replay.Code != http.StatusOK || !strings.Contains(replay.Body.String(), `"outcome":"duplicate"`) {
+		t.Fatalf("cross-route replay: %d %s", replay.Code, replay.Body.String())
+	}
+	var receipt struct {
+		Aggregate struct {
+			ID string `json:"id"`
+		} `json:"aggregate"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	row := "/" + receipt.Aggregate.ID
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('wks_other','other','Other',1,?,?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().Exec(`INSERT INTO object_types (id,workspace_id,key,singular,plural,schema_version,field_schema_json,relation_schema_json,state_machine_id,version,created_at,updated_at,created_by_principal_id,updated_by_principal_id) SELECT 'other_type','wks_other',key,singular,plural,schema_version,field_schema_json,relation_schema_json,state_machine_id,version,created_at,updated_at,created_by_principal_id,updated_by_principal_id FROM object_types WHERE id=?`, typ.Aggregate.ID); err != nil {
+		t.Fatal(err)
+	}
+	filter := "?filter=" + url.QueryEscape(`(id = "`+receipt.Aggregate.ID+`")`)
+	for _, path := range []string{keyPath, idPath} {
+		got := authRequest(t, handler, http.MethodGet, path+filter, token, nil)
+		if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), receipt.Aggregate.ID) {
+			t.Fatalf("list %s: %d %s", path, got.Code, got.Body.String())
+		}
+	}
+	otherList := authRequest(t, handler, http.MethodGet, "/api/v1/workspaces/wks_other/collections/key_items"+filter, token, nil)
+	if otherList.Code != http.StatusOK || !strings.Contains(otherList.Body.String(), `"data":[]`) {
+		t.Fatalf("other workspace list: %d %s", otherList.Code, otherList.Body.String())
+	}
+	for _, path := range []string{base + "/collections/other_items" + row, "/api/v1/workspaces/wks_other/collections/key_items" + row} {
+		got := authRequest(t, handler, http.MethodPatch, path, token, map[string]any{"title": "Wrong", "idempotency_key": "key_wrong", "expected_version": 1})
+		if got.Code != http.StatusNotFound {
+			t.Fatalf("mismatch %s: %d %s", path, got.Code, got.Body.String())
+		}
+	}
+	for _, step := range []struct {
+		method, path string
+		body         map[string]any
+		status       int
+	}{
+		{http.MethodPatch, keyPath + row, map[string]any{"title": "Stale", "idempotency_key": "key_stale", "expected_version": 9}, http.StatusConflict},
+		{http.MethodPatch, keyPath + row, map[string]any{"title": "Updated", "idempotency_key": "key_update", "expected_version": 1}, http.StatusOK},
+		{http.MethodPost, keyPath + row + "/transition", map[string]any{"to_state": "done", "idempotency_key": "key_move", "expected_version": 2}, http.StatusOK},
+		{http.MethodDelete, keyPath + row, map[string]any{"idempotency_key": "key_delete", "expected_version": 3}, http.StatusOK},
+	} {
+		got := authRequest(t, handler, step.method, step.path, token, step.body)
+		if got.Code != step.status {
+			t.Fatalf("%s %s: %d %s", step.method, step.path, got.Code, got.Body.String())
+		}
+	}
+	unknown := authRequest(t, handler, http.MethodGet, base+"/collections/missing"+filter, token, nil)
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("unknown: %d %s", unknown.Code, unknown.Body.String())
+	}
+	if _, err := db.DB().Exec(`UPDATE object_types SET archived_at=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), typ.Aggregate.ID); err != nil {
+		t.Fatal(err)
+	}
+	archived := authRequest(t, handler, http.MethodGet, keyPath+filter, token, nil)
+	if archived.Code != http.StatusNotFound {
+		t.Fatalf("archived: %d %s", archived.Code, archived.Body.String())
+	}
+}
+
 func TestParseRecordScope(t *testing.T) {
 	valid := `(id = "obj_a" || id = "obj_b")`
 	ids, err := parseRecordScope(valid)
