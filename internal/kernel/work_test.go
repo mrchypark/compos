@@ -158,6 +158,70 @@ func TestWorldSpecJournalPurchaseApproval(t *testing.T) {
 	}
 }
 
+func TestKernelFunctionCannotForceObjectMove(t *testing.T) {
+	ctx := context.Background()
+	backends := []struct {
+		name string
+		open func(*testing.T) *store.Store
+	}{
+		{"sqlite", func(t *testing.T) *store.Store {
+			s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}},
+		{"rhiza", func(t *testing.T) *store.Store { return openRhizaKernelStore(t, ctx, "kernel-function-force") }},
+	}
+	for _, backend := range backends {
+		t.Run(backend.name, func(t *testing.T) {
+			s := backend.open(t)
+			defer s.Close()
+			e := testStoreExecutor(s)
+			execute(t, e, "dev", command("force_type", "force_type", "object_type.define", "object_type", nil, map[string]any{
+				"key": "requests", "singular": "Request", "plural": "Requests",
+				"field_schema": map[string]any{"type": "object", "additionalProperties": true, "state_machine": map[string]any{"initial": "requested", "transitions": map[string]any{"requested": []any{"approved"}, "approved": []any{}, "blocked": []any{}}}},
+			}))
+			object := execute(t, e, "dev", command("force_object", "force_object", "object.create", "object_instance", nil, map[string]any{"object_type_key": "requests", "title": "Request", "values": map[string]any{}}))
+			publish := func(id, state string, force bool) Receipt {
+				return execute(t, e, "dev", command(id, id, "spec.publish", "spec_revision", nil, map[string]any{
+					"family_id": id, "revision": 1, "kind": "function", "spec": map[string]any{
+						"name": id, "input_schema": map[string]any{"type": "object", "additionalProperties": false, "required": []any{"object_id", "expected_version"}, "properties": map[string]any{"object_id": map[string]any{"type": "string"}, "expected_version": map[string]any{"type": "integer"}}},
+						"binding": map[string]any{"kind": "kernel_command", "command_type": "object.move", "to_state": state, "force": force},
+					},
+				}))
+			}
+			forced := publish("force_function", "blocked", true)
+			disallowed := publish("disallowed_function", "blocked", false)
+			normal := publish("normal_function", "approved", false)
+			task := execute(t, e, "dev", command("force_task", "force_task", "spec.publish", "spec_revision", nil, map[string]any{"family_id": "force_task", "revision": 1, "kind": "task", "spec": taskSpec("Approval", "Approve", "approved")}))
+			work := execute(t, e, "dev", command("force_work", "force_work", "work.open", "work_stream", nil, map[string]any{"task_revision_id": task.Aggregate.ID, "context": map[string]any{"object_id": object.Aggregate.ID}}))
+			workID := work.Aggregate.ID
+			execute(t, e, "dev", command("force_route", "force_route", "work.route", "work_stream", &workID, map[string]any{"participant": map[string]any{"kind": "human", "id": "dev"}}))
+			invoke := func(id, functionID string) Command {
+				return command(id, id, "function.invoke", "work_stream", &workID, map[string]any{"function_revision_id": functionID, "input": map[string]any{"object_id": object.Aggregate.ID, "expected_version": 1}})
+			}
+			assertCommandOutcome(t, e, invoke("force_invoke", forced.Aggregate.ID), "forbidden")
+			assertCommandOutcome(t, e, invoke("disallowed_invoke", disallowed.Aggregate.ID), "validation_failed")
+			var state string
+			var version int64
+			if err := s.ReadRow(ctx, store.ReadLinearizable, `SELECT state_key,version FROM object_instances WHERE id=?`, object.Aggregate.ID).Scan(&state, &version); err != nil || state != "requested" || version != 1 {
+				t.Fatalf("state=%q version=%d err=%v", state, version, err)
+			}
+			execute(t, e, "dev", invoke("normal_invoke", normal.Aggregate.ID))
+			move := command("internal_force", "internal_force", "object.move", "object_instance", &object.Aggregate.ID, map[string]any{"to_state": "blocked", "force": true})
+			move.Preconditions = []Precondition{{AggregateType: "object_instance", AggregateID: object.Aggregate.ID, ExpectedVersion: 2}}
+			execute(t, e, "dev", move)
+			if err := s.ReadRow(ctx, store.ReadLinearizable, `SELECT state_key,version FROM object_instances WHERE id=?`, object.Aggregate.ID).Scan(&state, &version); err != nil || state != "blocked" || version != 3 {
+				t.Fatalf("state=%q version=%d err=%v", state, version, err)
+			}
+		})
+	}
+}
+
 func TestKernelFunctionObjectUpdateUsesPinnedWorkObject(t *testing.T) {
 	ctx := context.Background()
 	backends := []struct {

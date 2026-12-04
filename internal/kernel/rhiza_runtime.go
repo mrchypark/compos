@@ -114,8 +114,8 @@ func (e *Executor) invokeFunctionRhiza(ctx context.Context, principal string, ac
 	switch commandType {
 	case "object.move":
 		innerPayload["to_state"] = binding["to_state"]
-		if force, ok := binding["force"].(bool); ok {
-			innerPayload["force"] = force
+		if force, _ := binding["force"].(bool); force {
+			return Receipt{}, reject("forbidden", "kernel function cannot force an object move")
 		}
 	case "object.update":
 		if title, exists := input["title"]; exists {
