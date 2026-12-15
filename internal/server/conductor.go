@@ -439,8 +439,9 @@ func (s *Server) runConductorDispatcher(ctx context.Context) {
 	defer close(s.conductorDone)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var cursor conductorCursor
 	for {
-		if err := s.reducePendingConductorCallbacks(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		if err := s.reducePendingConductorCallbacks(ctx, &cursor); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("conductor callback reduction failed: %v", err)
 		}
 		if err := s.dispatchConductorOutbox(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -456,48 +457,68 @@ func (s *Server) runConductorDispatcher(ctx context.Context) {
 	}
 }
 
-func (s *Server) reducePendingConductorCallbacks(ctx context.Context) error {
-	rows, err := s.store.ReadRows(ctx, store.ReadLinearizable, `SELECT payload_json FROM adapter_inbound_events WHERE adapter_id='conductor' AND status='appended' ORDER BY received_at LIMIT 100`)
+// Keep the cursor local to the dispatcher. It is a scheduling hint, never
+// evidence of completion. Restarting the process just restarts the scan.
+type conductorCursor struct{ received, id string }
+
+func (s *Server) reducePendingConductorCallbacks(ctx context.Context, cursor *conductorCursor) error {
+	const batch = 100
+	rows, err := s.store.ReadRows(ctx, store.ReadLinearizable, `SELECT received_at,id,payload_json FROM adapter_inbound_events
+ WHERE adapter_id='conductor' AND status='appended' AND (received_at,id) > (?,?)
+ ORDER BY received_at,id LIMIT ?`, cursor.received, cursor.id, batch)
 	if err != nil {
 		return err
 	}
-	var callbacks []conductorCallback
+	var next conductorCursor
+	var payloads []string
 	for rows.Next() {
 		var payload string
-		if err := rows.Scan(&payload); err != nil {
+		if err := rows.Scan(&next.received, &next.id, &payload); err != nil {
 			rows.Close()
 			return err
 		}
-		var callback conductorCallback
-		if err := json.Unmarshal([]byte(payload), &callback); err != nil {
-			rows.Close()
-			return err
-		}
-		callbacks = append(callbacks, callback)
+		payloads = append(payloads, payload)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	for _, callback := range callbacks {
-		streamID, principalID, requestKind, err := s.conductorInvocation(ctx, callback)
-		if errors.Is(err, sql.ErrNoRows) {
-			return &kernel.CommandError{Outcome: "commit_unknown", Message: "Callback invocation unresolved; do not resubmit", Retryable: false}
-		}
-		if err != nil {
+	var first error
+	failed := 0
+	for _, payload := range payloads {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := s.resolveConductorCallback(ctx, callback, streamID, principalID, requestKind); err != nil {
-			var commandErr *kernel.CommandError
-			if errors.As(err, &commandErr) && definitiveCommandRejection(commandErr) {
-				if err := s.rejectConductorCallback(ctx, callback); err != nil {
-					return err
-				}
-				continue
+		if err := s.checkPendingConductorCallback(ctx, payload); err != nil {
+			failed++
+			if first == nil {
+				first = err
 			}
-			return err
 		}
 	}
+	*cursor = next
+	if len(payloads) < batch {
+		*cursor = conductorCursor{}
+	}
+	if first != nil {
+		return fmt.Errorf("%d unresolved callbacks: %w", failed, first)
+	}
 	return nil
+}
+
+func (s *Server) checkPendingConductorCallback(ctx context.Context, payload string) error {
+	var callback conductorCallback
+	if err := json.Unmarshal([]byte(payload), &callback); err != nil {
+		return err
+	}
+	streamID, principalID, requestKind, err := s.conductorInvocation(ctx, callback)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &kernel.CommandError{Outcome: "commit_unknown", Message: "Callback invocation unresolved; do not resubmit", Retryable: false}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.resolveConductorCallback(ctx, callback, streamID, principalID, requestKind)
+	return err
 }
 
 type conductorOutboxEvent struct {

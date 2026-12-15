@@ -382,7 +382,7 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 		t.Fatal(err)
 	}
 	defer server.Close()
-	if err := server.reducePendingConductorCallbacks(ctx); err == nil || !strings.Contains(err.Error(), "commit_unknown") {
+	if err := server.reducePendingConductorCallbacks(ctx, &conductorCursor{}); err == nil || !strings.Contains(err.Error(), "commit_unknown") {
 		t.Fatalf("unresolved callback error=%v", err)
 	}
 	var pendingStatus string

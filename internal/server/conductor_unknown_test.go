@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -62,5 +63,48 @@ func TestUncertainCommandOutcomesAreNotDefinitiveRejections(t *testing.T) {
 	}
 	if !definitiveCommandRejection(&kernel.CommandError{Outcome: "validation_failed"}) {
 		t.Fatal("definitive validation rejection was not recognized")
+	}
+}
+
+func TestConductorPendingFairScan(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := "2026-01-01T00:00:00Z"
+	for _, w := range []string{"a", "b"} {
+		if _, err := db.DB().Exec("INSERT INTO workspaces VALUES(?,?,?,1,?,?)", w, w, w, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 101; i++ {
+		id := fmt.Sprintf("cb%03d", i)
+		w := "a"
+		if i == 100 {
+			w = "b"
+		}
+		payload := canonical(conductorCallback{CallbackID: id, WorkspaceID: w, ExecutionRequestID: id})
+		if _, err := db.DB().Exec("INSERT INTO adapter_inbound_events VALUES(?,?,'conductor',?,'sha256:v2:x',?,'appended',?)", id, w, id, payload, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newTestServer(db)
+	defer h.Close()
+	h.conductorExecute = func(context.Context, string, kernel.Command) (kernel.Receipt, error) {
+		t.Fatal("resubmitted pending callback")
+		return kernel.Receipt{}, nil
+	}
+	var cursor conductorCursor
+	for i, want := range []int{100, 1, 100} {
+		err := h.reducePendingConductorCallbacks(ctx, &cursor)
+		if err == nil || !strings.HasPrefix(err.Error(), fmt.Sprintf("%d unresolved callbacks:", want)) || !strings.Contains(err.Error(), "commit_unknown") {
+			t.Fatalf("pass %d: %v", i, err)
+		}
+	}
+	var remaining int
+	if err := db.DB().QueryRow("SELECT count(*) FROM adapter_inbound_events WHERE status='appended'").Scan(&remaining); err != nil || remaining != 101 {
+		t.Fatalf("pending=%d err=%v", remaining, err)
 	}
 }
