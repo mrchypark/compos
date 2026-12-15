@@ -11,7 +11,10 @@ import (
 func workChangeError(err error, index int, change workChange, field string) error {
 	var commandErr *CommandError
 	if !errors.As(err, &commandErr) {
-		commandErr = &CommandError{Outcome: "quorum_unavailable", Message: "work change could not be processed; retry", Retryable: true}
+		mapped := rhizaAvailabilityError(err)
+		if !errors.As(mapped, &commandErr) {
+			commandErr = &CommandError{Outcome: "quorum_unavailable", Message: "work change could not be processed; retry", Retryable: true}
+		}
 	}
 	copyErr := *commandErr
 	details := ChangeErrorDetails{}

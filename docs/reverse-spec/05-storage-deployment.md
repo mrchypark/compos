@@ -5,15 +5,16 @@
 
 ## 저장 모드
 
-`-rhiza-data`/`COMPOS_RHIZA_DATA_DIR`가 비어 있으면 SQLite를 열고, 값이 있으면 embedded Rhiza를 연다. 별도 DB listener는 열지 않는다. 시작 로그는 다음 topology를 기록한다. [서버 선택](../../cmd/server/main.go#L34), [topology](../../cmd/server/main.go#L125)
+Rhiza 설정이 없으면 SQLite를 사용한다. direct 모드는 `RHIZA_APP_MODE=direct`와 `RHIZA_DATA_DIR`를 사용한다. operator가 `RHIZA_CLUSTER_UID`를 주입하면 managed 모드로 자동 판별하며, `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`가 있어야 기동한다. 두 모드 모두 별도 DB 리스너를 열지 않는다. 명시적인 SQLite 경로와 Rhiza 설정을 섞으면 기동을 거부한다. [저장소 설정 검사](../../cmd/server/storage_config.go), [기동 로그](../../cmd/server/main.go)
 
 | topology | 조건 |
 |---|---|
-| `standalone/sqlite` | Rhiza data directory 없음 |
+| `standalone/sqlite` | Rhiza 설정 없음 |
 | `standalone/rhiza` | Rhiza data directory, member 0 또는 1 |
 | `ha/rhiza` | Rhiza data directory, member 2 이상 |
+| `experimental-unsafe/managed-rhiza` | operator 식별자와 관리형·실험용 설정을 모두 명시한 경우 |
 
-Rhiza HA는 `before-ack` object storage를 요구한다. Operator는 제거되었으므로 Kubernetes 배포는 직접 manifest 또는 별도 배포 도구가 담당한다.
+제거된 것은 **Compos 자체 operator**다. [단일 Pod 예시](../../deploy/rhiza-direct/compos.example.yaml)는 operator 없이 StatefulSet으로 배포한다. 반면 [관리형 3 Pod 예시](../../deploy/rhiza-managed/compos.example.yaml)는 별도로 설치한 **Rhiza operator**가 `RhizaCluster`를 관리한다. v0.37.0 CRD의 최소 복제본 수는 3이다. 관리형은 격리 실험 전용이며 자동 세대 복구를 제공하지 않는다. [관리형 통합 지침](../rhiza-operator-integration.md)
 
 ## Canonical schema
 
@@ -47,15 +48,28 @@ Command ledger의 멱등 범위는 `(workspace_id, principal_id, idempotency_key
 ## Backup
 
 - SQLite `Backup`은 driver online backup을 사용한다. `-backup <path>` 후 서버는 HTTP를 시작하지 않는다. Rhiza 직접 SQLite backup은 지원하지 않는다.
+- **기존 non-Local 단일 voter**는 원래 데이터 루트를 유지해야 한다. 빈 디스크 복원과 Local 전환은 금지한다.
+- **신규 단일 노드 DR**은 최초 생성부터 `RHIZA_LOCAL=true`(`rhiza.Config.Local=true`), `RHIZA_OBJSTORE_DURABILITY=async`과 독립 객체 저장소를 사용한다. 리스너·멤버십·등록 설정은 두지 않는다. Local은 HA나 중복 기동 방지를 제공하지 않는다.
+- 복원 전 기존 작성자와 진행 중인 작업을 완전히 종료하고 재기동을 차단한다. 데이터 루트 자체가 없는 상태에서만 원래 설정과 동일한 아카이브 바인딩으로 `rhiza.Open`을 호출한다. 빈 디렉터리를 미리 만들지 않는다. [단일 노드 복원 테스트](../../internal/store/release_recovery_test.go)
 [Backup](../../internal/store/store.go#L258)
 
 ## Object store와 peer 설정
 
-Rhiza는 `COMPOS_RHIZA_OBJECT_*` env로 GCS/filesystem 및 S3 호환 object store 설정을 받는다. provider 또는 object 설정이 있으면 durability 기본값은 `before-ack`이다. 다중 member에서 `async`는 시작 단계에서 거부된다. Peer token은 `COMPOS_RHIZA_PEER_TOKENS`로 member public key를 파생하며 `COMPOS_RHIZA_MEMBERS` JSON에 raw token을 넣지 않는다. [server config](../../cmd/server/main.go#L38), [peer derivation](../../cmd/server/main.go#L135)
+direct 모드의 `RHIZA_OBJSTORE_PROVIDER`는 `filesystem`, `s3`(S3 호환), `gcs`, `azure`(Azure Blob Storage) 중 하나다. 파일시스템은 `RHIZA_OBJSTORE_DIR`, 나머지는 `RHIZA_OBJSTORE_BUCKET`이 필요하다. Azure는 저장소 계정과 인증 방식 하나를 지정한다. GCS에서 ADC를 사용하려면 `RHIZA_OBJSTORE_SERVICE_ACCOUNT`를 설정하지 않는다. [공급자별 설정](../rhiza-dr.md#new-installation)
+
+| 설정 경로 | 아카이브 내구성 |
+|---|---|
+| 신규 direct 단일·다중 멤버 | `RHIZA_PVC_CONFIG`가 없으면 `RHIZA_OBJSTORE_DURABILITY` 기본값은 `async` |
+| [단일 노드 DR](../rhiza-dr.md#new-installation) | 최초 기동부터 `RHIZA_OBJSTORE_DURABILITY=async` 명시 |
+| [관리형 프로필](../../deploy/rhiza-managed/runtime.example.json) | `Storage.objstore_durability`에 `async` 명시 |
+
+`async` 쓰기 성공 응답은 원격 저장을 보장하지 않는다. 준비를 마친 Local 인스턴스는 정상 종료 시 `syncLocalBackup`을 실행한다. `App.Close()` 오류를 반드시 확인하고 실패하면 원본 데이터 루트를 보존한다. 아카이브에 게시된 데이터만 복원된다. 비정상 종료로 동기화가 생략되면 이미 성공 응답(ACK)을 받은 쓰기도 유실될 수 있다.
+
+direct HA는 `RHIZA_CLUSTER_MEMBERS`로 멤버 목록을 지정하고 공유 객체 저장소와 멤버별 피어 인증을 사용한다.
 
 ## Docker와 CI
 
-Dockerfile은 `server`, `search-syncer` build target만 제공한다. server는 Go 1.27.4 빌더와 Debian runtime을 사용한다. [Dockerfile](../../Dockerfile#L1)
+Dockerfile은 `server`, `search-syncer` build target만 제공한다. server는 Go 1.27.5 빌더와 Debian runtime을 사용한다. [Dockerfile](../../Dockerfile#L1)
 
 `test compos`는 shell syntax·ShellCheck, Go test·vet, Rhiza 3-node script를 수행한다. server 이미지 검증과 선택적 게시는 별도 workflow가 담당한다. [test workflow](../../.github/workflows/test.yaml#L1), [server image workflow](../../.github/workflows/server-ghcr.yaml#L1)
 

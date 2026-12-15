@@ -52,7 +52,7 @@ func (s *Store) ReadSnapshot(ctx context.Context, consistency ReadConsistency, f
 	if err := validateReadConsistency(consistency); err != nil {
 		return ReadVersion{}, err
 	}
-	if s.rhiza == nil {
+	if s.runtime == nil {
 		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return ReadVersion{}, err
@@ -66,7 +66,11 @@ func (s *Store) ReadSnapshot(ctx context.Context, consistency ReadConsistency, f
 	}
 	for range maxReadSnapshotAttempts {
 		reader := &rhizaSnapshotReader{store: s, consistency: consistency}
-		if err := fn(reader); err != nil {
+		err := fn(reader)
+		if reader.changed {
+			continue
+		}
+		if err != nil {
 			if errors.Is(err, errReadSnapshotChanged) {
 				continue
 			}
@@ -81,10 +85,10 @@ func (s *Store) ReadRow(ctx context.Context, consistency ReadConsistency, query 
 	if err := validateReadConsistency(consistency); err != nil {
 		return memoryRow{err: err}
 	}
-	if s.rhiza == nil {
+	if s.runtime == nil {
 		return sqlRow{Row: s.db.QueryRowContext(ctx, query, args...)}
 	}
-	response, err := s.rhiza.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
+	response, err := s.runtime.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
 	version := ReadVersion{AppliedSlot: response.AppliedSlot, ConsensusTip: response.ConsensusTip}
 	if err != nil {
 		return memoryRow{err: err, version: version}
@@ -99,14 +103,14 @@ func (s *Store) ReadRows(ctx context.Context, consistency ReadConsistency, query
 	if err := validateReadConsistency(consistency); err != nil {
 		return nil, err
 	}
-	if s.rhiza == nil {
+	if s.runtime == nil {
 		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, err
 		}
 		return sqlRows{Rows: rows}, nil
 	}
-	response, err := s.rhiza.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
+	response, err := s.runtime.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
 	if err != nil {
 		return nil, err
 	}
@@ -150,10 +154,16 @@ type rhizaSnapshotReader struct {
 	consistency ReadConsistency
 	version     ReadVersion
 	set         bool
+	changed     bool
 }
 
 func (r *rhizaSnapshotReader) ReadRow(ctx context.Context, query string, args ...any) Row {
 	row := r.store.ReadRow(ctx, r.consistency, query, args...)
+	// A failed query has no meaningful snapshot version. Preserve its error
+	// before comparing slots, including cancellation and quorum failures.
+	if result, ok := row.(memoryRow); ok && result.err != nil && !errors.Is(result.err, sql.ErrNoRows) {
+		return row
+	}
 	if err := r.accept(row.Version()); err != nil {
 		return memoryRow{err: err, version: row.Version()}
 	}
@@ -178,6 +188,7 @@ func (r *rhizaSnapshotReader) accept(version ReadVersion) error {
 		return nil
 	}
 	if version.AppliedSlot != r.version.AppliedSlot {
+		r.changed = true
 		return errReadSnapshotChanged
 	}
 	if version.ConsensusTip > r.version.ConsensusTip {

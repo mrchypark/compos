@@ -6,7 +6,70 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/mrchypark/rhiza"
 )
+
+type changingSnapshotRuntime struct {
+	calls  int
+	failAt int
+}
+
+func (*changingSnapshotRuntime) Execute(context.Context, rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+	return rhiza.ExecuteResponse{}, nil
+}
+func (*changingSnapshotRuntime) Migrate(context.Context, []rhiza.Migration) error { return nil }
+func (r *changingSnapshotRuntime) Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error) {
+	r.calls++
+	if r.calls == r.failAt {
+		return rhiza.QueryResponse{}, rhiza.ErrQuorumUnavailable
+	}
+	slot := uint64(2)
+	if r.calls == 1 {
+		slot = 1
+	}
+	return rhiza.QueryResponse{AppliedSlot: slot, Rows: [][]any{{int64(slot)}}}, nil
+}
+
+func TestReadSnapshotPreservesQueryErrorBeforeSlotComparison(t *testing.T) {
+	runtime := &changingSnapshotRuntime{failAt: 2}
+	s := &Store{runtime: runtime}
+	attempts := 0
+	_, err := s.ReadSnapshot(context.Background(), ReadLinearizable, func(reader SnapshotReader) error {
+		attempts++
+		var value int
+		if err := reader.ReadRow(context.Background(), "first").Scan(&value); err != nil {
+			return err
+		}
+		return reader.ReadRow(context.Background(), "second").Scan(&value)
+	})
+	if !errors.Is(err, rhiza.ErrQuorumUnavailable) || attempts != 1 {
+		t.Fatalf("attempts=%d err=%v", attempts, err)
+	}
+}
+
+func TestReadSnapshotRetriesEvenWhenCallbackMapsReadError(t *testing.T) {
+	runtime := &changingSnapshotRuntime{}
+	s := &Store{runtime: runtime}
+	attempts := 0
+	_, err := s.ReadSnapshot(context.Background(), ReadLinearizable, func(reader SnapshotReader) error {
+		attempts++
+		var first, second int
+		if err := reader.ReadRow(context.Background(), "first").Scan(&first); err != nil {
+			return err
+		}
+		if err := reader.ReadRow(context.Background(), "second").Scan(&second); err != nil {
+			return errors.New("mapped read failure")
+		}
+		if first != 2 || second != 2 {
+			t.Fatalf("mixed snapshot: %d, %d", first, second)
+		}
+		return nil
+	})
+	if err != nil || attempts != 2 {
+		t.Fatalf("attempts=%d err=%v", attempts, err)
+	}
+}
 
 func TestReadBoundaryOnSQLite(t *testing.T) {
 	ctx := context.Background()

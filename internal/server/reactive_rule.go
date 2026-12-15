@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrchypark/compos/internal/jsonvalue"
 	"github.com/mrchypark/compos/internal/kernel"
 	"github.com/mrchypark/compos/internal/reactiverule"
 	"github.com/mrchypark/compos/internal/store"
@@ -68,7 +69,7 @@ func (s *Server) reactiveRuleCandidates(ctx context.Context) ([]reactiveRuleCand
 			raw    string
 			target *map[string]any
 		}{{trigger, &candidate.trigger}, {predicate, &candidate.predicate}, {action, &candidate.action}, {limits, &candidate.limits}, {payload, &candidate.payload}, {causation, &candidate.causation}} {
-			if err := json.Unmarshal([]byte(item.raw), item.target); err != nil {
+			if err := decodeNumberJSON([]byte(item.raw), item.target); err != nil {
 				return nil, err
 			}
 		}
@@ -139,29 +140,44 @@ func (s *Server) evaluateReactiveRule(ctx context.Context, candidate reactiveRul
 
 func (s *Server) insertReactiveRuleEvaluation(ctx context.Context, candidate reactiveRuleCandidate, id, actionID string, depth int, predicate, status string, commandID, renderedHash, namespace, idempotencyKey any, evaluation map[string]any, now string) error {
 	payload := canonical(evaluation)
-	return s.store.Exec(ctx, "reactive-rule-evaluation:"+id, `INSERT OR IGNORE INTO reactive_rule_evaluations(id,workspace_id,automation_id,rule_id,rule_revision_id,triggering_event_id,action_id,recursion_depth,predicate_result,emitted_command_id,rendered_command_hash,idempotency_namespace,idempotency_key,dispatch_status,payload_hash,evaluation_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, candidate.workspaceID, candidate.automationID, candidate.ruleID, candidate.revisionID, candidate.eventID, actionID, depth, predicate, commandID, renderedHash, namespace, idempotencyKey, status, sha([]byte(payload)), payload, now, now)
+	rows, err := s.store.ExecAffected(ctx, "reactive-rule-evaluation:"+id, `INSERT OR IGNORE INTO reactive_rule_evaluations(id,workspace_id,automation_id,rule_id,rule_revision_id,triggering_event_id,action_id,recursion_depth,predicate_result,emitted_command_id,rendered_command_hash,idempotency_namespace,idempotency_key,dispatch_status,payload_hash,evaluation_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, candidate.workspaceID, candidate.automationID, candidate.ruleID, candidate.revisionID, candidate.eventID, actionID, depth, predicate, commandID, renderedHash, namespace, idempotencyKey, status, sha([]byte(payload)), payload, now, now)
+	if err == nil && rows == 1 && status == "pending" {
+		s.reactiveFresh.Store(id, struct{}{})
+	}
+	return err
 }
 
+type reactiveCursor struct{ createdAt, id string }
+
 func (s *Server) dispatchReactiveRules(ctx context.Context) error {
+	s.reactiveScanMu.Lock()
+	defer s.reactiveScanMu.Unlock()
+	pendingErr := s.dispatchReactiveBatch(ctx, "pending", &s.reactiveCursors[0])
+	dispatchedErr := s.dispatchReactiveBatch(ctx, "dispatched", &s.reactiveCursors[1])
+	return errors.Join(pendingErr, dispatchedErr)
+}
+
+func (s *Server) dispatchReactiveBatch(ctx context.Context, status string, cursor *reactiveCursor) error {
 	rows, err := s.store.ReadRows(ctx, store.ReadLinearizable, `
-		SELECT e.id,e.workspace_id,e.rule_id,e.rule_revision_id,e.dispatch_attempt_count,e.evaluation_json,v.limits_json
+		SELECT e.id,e.workspace_id,e.rule_id,e.rule_revision_id,e.dispatch_attempt_count,e.evaluation_json,v.limits_json,e.created_at
 		FROM reactive_rule_evaluations e
 		JOIN reactive_rules r ON r.workspace_id=e.workspace_id AND r.id=e.rule_id
 		JOIN reactive_rule_revisions v ON v.workspace_id=e.workspace_id AND v.id=e.rule_revision_id
-		WHERE e.dispatch_status IN ('pending','retryable_failed') AND r.status='active' AND r.circuit_breaker_status='closed'
-		ORDER BY e.created_at,e.id LIMIT 100`)
+		WHERE e.dispatch_status=? AND r.status='active' AND r.circuit_breaker_status='closed'
+		AND (e.created_at>? OR (e.created_at=? AND e.id>?))
+		ORDER BY e.created_at,e.id LIMIT 100`, status, cursor.createdAt, cursor.createdAt, cursor.id)
 	if err != nil {
 		return err
 	}
 	type pending struct {
-		id, workspaceID, ruleID, revisionID, raw string
-		attempt, failureThreshold                int
+		id, workspaceID, ruleID, revisionID, raw, createdAt string
+		attempt, failureThreshold                           int
 	}
 	var evaluations []pending
 	for rows.Next() {
 		var item pending
 		var limitsRaw string
-		if err := rows.Scan(&item.id, &item.workspaceID, &item.ruleID, &item.revisionID, &item.attempt, &item.raw, &limitsRaw); err != nil {
+		if err := rows.Scan(&item.id, &item.workspaceID, &item.ruleID, &item.revisionID, &item.attempt, &item.raw, &limitsRaw, &item.createdAt); err != nil {
 			rows.Close()
 			return err
 		}
@@ -173,10 +189,19 @@ func (s *Server) dispatchReactiveRules(ctx context.Context) error {
 		item.failureThreshold, _ = intValue(limits["failure_threshold"])
 		evaluations = append(evaluations, item)
 	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
+	if len(evaluations) == 0 {
+		*cursor = reactiveCursor{}
+		return nil
+	}
 	for _, item := range evaluations {
+		*cursor = reactiveCursor{createdAt: item.createdAt, id: item.id}
 		var evaluation struct {
 			PrincipalID string         `json:"principal_id"`
 			Command     kernel.Command `json:"command"`
@@ -184,7 +209,40 @@ func (s *Server) dispatchReactiveRules(ctx context.Context) error {
 		if err := json.Unmarshal([]byte(item.raw), &evaluation); err != nil {
 			return err
 		}
+		resolved, _, err := kernel.ResolveCommittedCommand(ctx, s.store, evaluation.PrincipalID, evaluation.Command)
+		if err != nil {
+			return err
+		}
+		if resolved == "committed" || resolved == "conflict" {
+			status, code := "applied", any(nil)
+			if resolved == "conflict" {
+				status, code = "rejected", "idempotency_conflict"
+			}
+			if err := s.store.Exec(ctx, "automation-resolved:"+item.id+":"+status, `UPDATE reactive_rule_evaluations SET dispatch_status=?,last_dispatch_error_code=? WHERE id=? AND dispatch_status IN ('pending','dispatched')`, status, code, item.id); err != nil {
+				return err
+			}
+			s.reactiveFresh.Delete(item.id)
+			continue
+		}
+		// Old pending rows and rows from another process may already have
+		// been submitted. Only a confirmed insertion by this process may start.
+		if _, ok := s.reactiveFresh.LoadAndDelete(item.id); !ok {
+			continue
+		}
+		// Reserve once before submitting. A lost claim response leaves the
+		// row dispatched and is never evidence that submission is safe.
+		claimed, err := s.store.ExecAffected(ctx, "automation-claim:"+item.id+":"+strconv.Itoa(item.attempt), `UPDATE reactive_rule_evaluations SET dispatch_status='dispatched' WHERE id=? AND dispatch_attempt_count=? AND dispatch_status='pending'`, item.id, item.attempt)
+		if err != nil {
+			return err
+		}
+		if claimed != 1 {
+			continue
+		}
 		var commandErr error
+		execute := s.kernel.Execute
+		if s.reactiveExecute != nil {
+			execute = s.reactiveExecute
+		}
 		var payload map[string]json.RawMessage
 		var force bool
 		if evaluation.Command.CommandType == "object.move" && json.Unmarshal(evaluation.Command.Payload, &payload) == nil && json.Unmarshal(payload["force"], &force) == nil && force {
@@ -194,29 +252,28 @@ func (s *Server) dispatchReactiveRules(ctx context.Context) error {
 				if existing == 0 {
 					commandErr = &kernel.CommandError{Outcome: "forbidden", Message: "force is not allowed on a normal move"}
 				} else {
-					_, commandErr = s.kernel.Execute(ctx, evaluation.PrincipalID, evaluation.Command)
+					_, commandErr = execute(ctx, evaluation.PrincipalID, evaluation.Command)
 				}
 			}
 		} else {
-			_, commandErr = s.kernel.Execute(ctx, evaluation.PrincipalID, evaluation.Command)
+			_, commandErr = execute(ctx, evaluation.PrincipalID, evaluation.Command)
 		}
 		status, code, detail := "applied", any(nil), any(nil)
 		if commandErr != nil {
 			var rejected *kernel.CommandError
-			if errors.As(commandErr, &rejected) {
+			if errors.As(commandErr, &rejected) && definitiveCommandRejection(rejected) {
 				status, code = "rejected", rejected.Outcome
-				if rejected.Retryable {
-					status = "retryable_failed"
-				}
 			} else {
-				status = "retryable_failed"
+				// Keep dispatched: neither unknown nor retryable means rejected
+				// or proves that replay is safe.
+				return commandErr
 			}
 			detail = commandErr.Error()
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		nextAttempt := item.attempt + 1
 		requestID := "automation-dispatch:" + item.id + ":" + strconv.Itoa(nextAttempt) + ":" + status
-		if err := s.store.Exec(ctx, requestID, `UPDATE reactive_rule_evaluations SET dispatch_status=?,dispatch_attempt_count=?,last_dispatch_error_code=?,last_dispatch_error_message=?,updated_at=? WHERE id=? AND dispatch_attempt_count=? AND dispatch_status IN ('pending','retryable_failed')`, status, nextAttempt, code, detail, now, item.id, item.attempt); err != nil {
+		if err := s.store.Exec(ctx, requestID, `UPDATE reactive_rule_evaluations SET dispatch_status=?,dispatch_attempt_count=?,last_dispatch_error_code=?,last_dispatch_error_message=?,updated_at=? WHERE id=? AND dispatch_attempt_count=? AND dispatch_status='dispatched'`, status, nextAttempt, code, detail, now, item.id, item.attempt); err != nil {
 			return err
 		}
 		if commandErr != nil {
@@ -230,6 +287,9 @@ func (s *Server) dispatchReactiveRules(ctx context.Context) error {
 			}
 			s.wakeWorkflow()
 		}
+	}
+	if len(evaluations) < 100 {
+		*cursor = reactiveCursor{}
 	}
 	return nil
 }
@@ -305,7 +365,7 @@ func (s *Server) reactiveRuleLimited(ctx context.Context, candidate reactiveRule
 		var count int
 		var err error
 		if check.status == "pending" {
-			err = s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM reactive_rule_evaluations WHERE workspace_id=? AND rule_revision_id=? AND dispatch_status IN ('pending','retryable_failed')`, candidate.workspaceID, candidate.revisionID).Scan(&count)
+			err = s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM reactive_rule_evaluations WHERE workspace_id=? AND rule_revision_id=? AND dispatch_status IN ('pending','dispatched','retryable_failed')`, candidate.workspaceID, candidate.revisionID).Scan(&count)
 		} else {
 			err = s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM reactive_rule_evaluations WHERE workspace_id=? AND rule_revision_id=? AND emitted_command_id IS NOT NULL AND created_at>=?`, candidate.workspaceID, candidate.revisionID, check.since).Scan(&count)
 		}
@@ -402,16 +462,8 @@ func automationDepth(causation map[string]any) int {
 }
 
 func intValue(value any) (int, bool) {
-	switch value := value.(type) {
-	case float64:
-		return int(value), value == float64(int(value))
-	case int:
-		return value, true
-	case int64:
-		return int(value), true
-	default:
-		return 0, false
-	}
+	v, ok := jsonvalue.Int64(value)
+	return int(v), ok && int64(int(v)) == v
 }
 
 func containsString(values []any, expected string) bool {

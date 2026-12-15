@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.25
 
-FROM golang:1.27.4-trixie AS go-build
+FROM golang:1.27.5-trixie AS go-build
 WORKDIR /app
 
 COPY go.mod go.sum ./
@@ -32,10 +32,9 @@ COPY --from=go-build /out/compos-server /usr/local/bin/compos-server
 COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt /usr/share/doc/compos/
 
 USER compos
-WORKDIR /app
+WORKDIR /data
 
 ENV COMPOS_BIND=0.0.0.0:7878
-ENV COMPOS_SQLITE_PATH=/data/compos.sqlite
 EXPOSE 7878
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

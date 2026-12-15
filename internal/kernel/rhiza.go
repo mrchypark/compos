@@ -13,10 +13,13 @@ import (
 	"github.com/mrchypark/compos/internal/reactiverule"
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/managedsql"
 )
 
 func (e *Executor) executeRhiza(ctx context.Context, principal string, actor Actor, c Command) (receipt Receipt, err error) {
-	defer func() { err = rhizaAvailabilityError(err) }()
+	defer func() {
+		err = managedRhizaAvailabilityError(err, e.store.ExperimentalManaged())
+	}()
 	if !map[string]bool{
 		"object_type.define": true, "object_type.schema_evolve": true,
 		"relation_definition.define": true, "object_type.delete": true, "relation_definition.delete": true,
@@ -36,7 +39,7 @@ func (e *Executor) executeRhiza(ctx context.Context, principal string, actor Act
 		return duplicate, err
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(c.Payload, &payload); err != nil {
+	if err := decodeJSON(c.Payload, &payload); err != nil {
 		return Receipt{}, err
 	}
 	guards, err := e.prepareRhiza(ctx, principal, c)
@@ -99,6 +102,16 @@ func (e *Executor) executeRhiza(ctx context.Context, principal string, actor Act
 		return e.completeWorkflowRhiza(ctx, principal, actor, c, payload, guards)
 	}
 	panic("unreachable Rhiza command")
+}
+
+func managedRhizaAvailabilityError(err error, managed bool) error {
+	err = rhizaAvailabilityError(err)
+	var availability *CommandError
+	if managed && errors.As(err, &availability) && availability.Outcome == "quorum_unavailable" {
+		availability.Retryable = false
+		availability.Message = "Rhiza storage is unavailable; a previous outcome may be unknown, do not automatically resubmit"
+	}
+	return err
 }
 
 func (e *Executor) defineReactiveRuleRhiza(ctx context.Context, principal string, actor Actor, c Command, payload map[string]any, statements []rhiza.SQLStatement) (Receipt, error) {
@@ -289,7 +302,24 @@ func rhizaAvailabilityError(err error) error {
 	if errors.As(err, &commandErr) {
 		return err
 	}
-	if errors.Is(err, rhiza.ErrNotReady) || errors.Is(err, rhiza.ErrQuorumUnavailable) || errors.Is(err, rhiza.ErrDurabilityUnavailable) || errors.Is(err, rhiza.ErrCommitUnknown) {
+	var notSubmitted *managedsql.SQLNotSubmittedError
+	if errors.As(err, &notSubmitted) {
+		result := &CommandError{Outcome: "sql_not_submitted", Message: "This SQL call was not submitted; an earlier pending outcome may still require recovery", Retryable: false, RecoveryRequired: notSubmitted.RecoveryRequired}
+		var pending *store.UnknownSQLCommit
+		if errors.As(err, &pending) {
+			result.RequestID = pending.RequestID
+		}
+		return result
+	}
+	if errors.Is(err, rhiza.ErrCommitUnknown) {
+		var unknown *store.UnknownSQLCommit
+		result := &CommandError{Outcome: "commit_unknown", Message: "Rhiza commit outcome is unknown; preserve the original request and do not submit a replacement", Retryable: false}
+		if errors.As(err, &unknown) {
+			result.RequestID = unknown.RequestID
+		}
+		return result
+	}
+	if errors.Is(err, rhiza.ErrNotReady) || errors.Is(err, rhiza.ErrQuorumUnavailable) || errors.Is(err, rhiza.ErrDurabilityUnavailable) {
 		return &CommandError{Outcome: "quorum_unavailable", Message: "Rhiza storage is temporarily unavailable; retry", Retryable: true}
 	}
 	return err
@@ -329,7 +359,7 @@ func (e *Executor) evolveObjectTypeRhiza(ctx context.Context, principal string, 
 		return Receipt{}, reject("precondition_failed", "object type does not exist")
 	}
 	var previous map[string]any
-	_ = json.Unmarshal([]byte(previousFieldJSON), &previous)
+	_ = decodeJSON([]byte(previousFieldJSON), &previous)
 	if requested, exists := field["state_machine"]; exists {
 		if !equalJSON(requested, previous["state_machine"]) {
 			return Receipt{}, reject("validation_failed", "field_schema.state_machine is inherited and cannot be changed")
@@ -423,6 +453,8 @@ func (e *Executor) readRelationSchemaState(ctx context.Context, workspace, from,
 	types := map[string]rhizaObjectType{}
 	relations := []rhizaRelation{}
 	_, err := e.store.ReadSnapshot(ctx, store.ReadLinearizable, func(reader store.SnapshotReader) error {
+		types = map[string]rhizaObjectType{}
+		relations = []rhizaRelation{}
 		for _, id := range []string{from, to} {
 			if _, exists := types[id]; exists {
 				continue
@@ -498,6 +530,10 @@ func (e *Executor) commitRhiza(ctx context.Context, principal string, actor Acto
 		return Receipt{}, err
 	}
 	version := effect.aggregate.Version
+	intentHash, err := intentDigestV2(c.Payload)
+	if err != nil {
+		return Receipt{}, err
+	}
 	receipt := Receipt{CommandID: c.CommandID, Outcome: "applied", Aggregate: &effect.aggregate, AggregateVersion: &version, WorkspaceID: &c.WorkspaceID, ProjectionSequence: &zero, ClientRefs: e.workResults}
 	effectJSON := canonical(effect.payload)
 	outboxEvent, outboxPayload := effect.event, effectJSON
@@ -507,7 +543,7 @@ func (e *Executor) commitRhiza(ctx context.Context, principal string, actor Acto
 	sequenceStatement := len(statements)
 	statements = append(statements, rhiza.SQLStatement{SQL: `SELECT COALESCE(MAX(projection_sequence),0)+1 AS projection_sequence FROM projection_events WHERE workspace_id=?`, Args: []any{c.WorkspaceID}, WantRows: true, ExpectedReturnedRows: &one})
 	statements = append(statements,
-		rhiza.SQLStatement{SQL: `INSERT INTO command_ledger(command_id,workspace_id,principal_id,requested_actor_json,effective_actor_json,actor_context_hash,idempotency_key,command_type,target_json,preconditions_json,causation_json,payload_hash,payload_json,outcome,result_json,effective_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'applied',json_set(?, '$.projection_sequence', ? + ` + strconv.Itoa(len(e.rhizaSecondary)) + `),?,?)`, Args: []any{c.CommandID, c.WorkspaceID, principal, canonical(c.RequestedActor), canonical(actor), digestJSON([]byte(canonical(actor))), c.IdempotencyKey, c.CommandType, canonical(c.Target), canonical(c.Preconditions), canonical(c.Causation), digestJSON(c.Payload), string(c.Payload), canonical(receipt), nil, ts, ts}, ExpectedRowsAffected: &one, OutputRefs: []rhiza.SQLStatementOutputRef{{ArgIndex: 14, StatementIndex: sequenceStatement, ColumnName: "projection_sequence"}}},
+		rhiza.SQLStatement{SQL: `INSERT INTO command_ledger(command_id,workspace_id,principal_id,requested_actor_json,effective_actor_json,actor_context_hash,idempotency_key,command_type,target_json,preconditions_json,causation_json,payload_hash,payload_json,outcome,result_json,effective_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'applied',json_set(?, '$.projection_sequence', ? + ` + strconv.Itoa(len(e.rhizaSecondary)) + `),?,?)`, Args: []any{c.CommandID, c.WorkspaceID, principal, canonical(c.RequestedActor), canonical(actor), digestJSON([]byte(canonical(actor))), c.IdempotencyKey, c.CommandType, canonical(c.Target), canonical(c.Preconditions), canonical(c.Causation), intentHash, string(c.Payload), canonical(receipt), nil, ts, ts}, ExpectedRowsAffected: &one, OutputRefs: []rhiza.SQLStatementOutputRef{{ArgIndex: 14, StatementIndex: sequenceStatement, ColumnName: "projection_sequence"}}},
 	)
 	statements = append(statements, journalStatements...)
 	for index, secondary := range e.rhizaSecondary {
@@ -518,14 +554,20 @@ func (e *Executor) commitRhiza(ctx context.Context, principal string, actor Acto
 		rhiza.SQLStatement{SQL: `INSERT INTO outbox_events VALUES(?,?,?,?,?,'pending',?,?)`, Args: []any{newID("evt"), c.WorkspaceID, c.CommandID, outboxEvent, outboxPayload, ts, ts}, ExpectedRowsAffected: &one},
 		rhiza.SQLStatement{SQL: `INSERT INTO projection_events(id,workspace_id,command_id,projection_sequence,aggregate_type,aggregate_id,aggregate_version,payload_hash,payload_json,created_at) VALUES(?,?,?,? + ` + strconv.Itoa(len(e.rhizaSecondary)) + `,?,?,?,?,?,?)`, Args: []any{newID("prj"), c.WorkspaceID, c.CommandID, nil, effect.aggregate.Type, effect.aggregate.ID, effect.aggregate.Version, digestJSON([]byte(effectJSON)), effectJSON, ts}, ExpectedRowsAffected: &one, OutputRefs: []rhiza.SQLStatementOutputRef{{ArgIndex: 3, StatementIndex: sequenceStatement, ColumnName: "projection_sequence"}}},
 	)
-	// The command ledger is the idempotency boundary. A fresh Rhiza request ID
-	// lets a retry converge through that guard even though audit timestamps and
-	// event IDs are intentionally generated per attempt.
+	// An unknown result must not be converted into a new submission: the
+	// original Rhiza request ID and generated statement values matter.
 	// ponytail: Rhiza v0.12 caps one transaction at 64 statements; never split an atomic submission.
 	if len(statements) > 64 {
 		return Receipt{}, reject("validation_failed", "atomic command exceeds Rhiza's 64-statement transaction limit; reduce the number or complexity of changes")
 	}
 	if err := e.store.ApplyStatements(ctx, newID("rhz"), statements); err != nil {
+		var notSubmitted *managedsql.SQLNotSubmittedError
+		if errors.As(err, &notSubmitted) {
+			return Receipt{}, err
+		}
+		if errors.Is(err, rhiza.ErrCommitUnknown) {
+			return Receipt{}, err
+		}
 		if duplicate, found, duplicateErr := duplicateReceiptRhiza(ctx, e.store, principal, c); duplicateErr != nil || found {
 			return duplicate, duplicateErr
 		}
@@ -537,7 +579,15 @@ func (e *Executor) commitRhiza(ctx context.Context, principal string, actor Acto
 		}
 		return Receipt{}, err
 	}
-	return storedReceiptRhiza(ctx, e.store, c.CommandID, false)
+	receipt, err = storedReceiptRhiza(ctx, e.store, c.CommandID, false)
+	return committedReceiptResult(receipt, err)
+}
+
+func committedReceiptResult(receipt Receipt, err error) (Receipt, error) {
+	if err != nil {
+		return Receipt{}, &CommandError{Outcome: "commit_unknown", Retryable: false, Message: "The batch committed but its result could not be read; use read-only result resolution and do not resubmit"}
+	}
+	return receipt, nil
 }
 
 func duplicateReceiptRhiza(ctx context.Context, db *store.Store, principal string, c Command) (Receipt, bool, error) {
@@ -549,7 +599,14 @@ func duplicateReceiptRhiza(ctx context.Context, db *store.Store, principal strin
 	if err != nil {
 		return Receipt{}, false, err
 	}
-	if commandID != c.CommandID || commandType != c.CommandType || storedHash != digestJSON(c.Payload) || target != canonical(c.Target) || preconditions != canonical(c.Preconditions) || causation != canonical(c.Causation) || requested != canonical(c.RequestedActor) {
+	if !strings.HasPrefix(storedHash, "sha256:v2:") {
+		return Receipt{}, true, errors.New("legacy command intent is unresolved")
+	}
+	hash, err := intentDigestV2(c.Payload)
+	if err != nil {
+		return Receipt{}, true, err
+	}
+	if commandID != c.CommandID || commandType != c.CommandType || storedHash != hash || target != canonical(c.Target) || preconditions != canonical(c.Preconditions) || causation != canonical(c.Causation) || requested != canonical(c.RequestedActor) {
 		return Receipt{}, true, reject("idempotency_conflict", "idempotency key was already used for a different command")
 	}
 	var receipt Receipt

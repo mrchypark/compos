@@ -29,6 +29,13 @@ func fieldIndexStatementsRhiza(workspace, typeID, objectID string, values map[st
 			kind, text = "string", v
 		case float64:
 			kind, number = "number", v
+		case json.Number:
+			kind = "number"
+			parsed, err := v.Float64()
+			if err != nil {
+				continue
+			}
+			number = parsed
 		case bool:
 			kind, boolean = "boolean", 0
 			if v {
@@ -80,7 +87,7 @@ func (e *Executor) resolveRelationPathRhiza(ctx context.Context, workspace strin
 		*statements = append(*statements, rhiza.SQLStatement{SQL: `SELECT 1 FROM object_instances WHERE workspace_id=? AND id=? AND archived_at IS NULL AND payload_json=? AND version=?`, Args: []any{workspace, current, payload, version}, WantRows: true, ExpectedReturnedRows: &one})
 	}
 	var values map[string]any
-	if json.Unmarshal([]byte(payload), &values) != nil {
+	if decodeJSON([]byte(payload), &values) != nil {
 		return nil, reject("schema_mismatch", "relation generation target payload is invalid")
 	}
 	value, exists := values[parts[len(parts)-1]]
@@ -88,7 +95,7 @@ func (e *Executor) resolveRelationPathRhiza(ctx context.Context, workspace strin
 		return nil, reject("validation_failed", "relation generation field is missing")
 	}
 	switch value.(type) {
-	case string, float64, bool:
+	case string, float64, json.Number, bool:
 		return value, nil
 	}
 	return nil, reject("schema_mismatch", "relation generation field must be scalar")
@@ -173,7 +180,7 @@ func (e *Executor) createObjectRhiza(ctx context.Context, principal string, acto
 	one, zero := int64(1), int64(0)
 	statements = append(statements, rhiza.SQLStatement{SQL: `SELECT 1 FROM object_types WHERE workspace_id=? AND id=? AND key=? AND schema_version=? AND field_schema_json=? AND version=? AND archived_at IS NULL`, Args: []any{c.WorkspaceID, typeID, payload["object_type_key"], schemaVersion, schemaJSON, typeVersion}, WantRows: true, ExpectedReturnedRows: &one})
 	var schema map[string]any
-	_ = json.Unmarshal([]byte(schemaJSON), &schema)
+	_ = decodeJSON([]byte(schemaJSON), &schema)
 	now := e.now().UTC()
 	values, _ := payload["values"].(map[string]any)
 	if values == nil {
@@ -291,8 +298,8 @@ func (e *Executor) planUpdateObjectRhiza(ctx context.Context, principal string, 
 	}
 	oldTitle := title
 	var schema, old map[string]any
-	_ = json.Unmarshal([]byte(schemaJSON), &schema)
-	_ = json.Unmarshal([]byte(oldJSON), &old)
+	_ = decodeJSON([]byte(schemaJSON), &schema)
+	_ = decodeJSON([]byte(oldJSON), &old)
 	values, replaced := old, false
 	if incoming, ok := payload["values"].(map[string]any); ok {
 		for _, generation := range generations(schema) {
@@ -348,7 +355,7 @@ func (e *Executor) planMoveObjectRhiza(ctx context.Context, principal string, c 
 		return effect{}, nil, reject("validation_failed", "to_state is required")
 	}
 	var schema map[string]any
-	_ = json.Unmarshal([]byte(schemaJSON), &schema)
+	_ = decodeJSON([]byte(schemaJSON), &schema)
 	machine, ok := schema["state_machine"].(map[string]any)
 	if !ok {
 		return effect{}, nil, reject("validation_failed", "object type has no state machine")

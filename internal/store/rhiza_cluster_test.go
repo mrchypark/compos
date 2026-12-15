@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -9,46 +10,93 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/managedruntime"
 )
 
 func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
-	endpoint := os.Getenv("COMPOS_RHIZA_CLUSTER_TEST_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("set COMPOS_RHIZA_CLUSTER_TEST_ENDPOINT to an S3-compatible endpoint")
+	if os.Getenv("COMPOS_RELEASE_S3_ENDPOINT") == "" {
+		t.Skip("set COMPOS_RELEASE_S3_ENDPOINT to a loopback Floci endpoint")
 	}
-	members := []rhiza.Member{
-		{ID: "n1", URL: "http://127.0.0.1:19201", PeerURL: "quic://127.0.0.1:19101", PublicKey: rhiza.PeerPublicKey("compos-3peer", "n1", "test-voter-token-1")},
-		{ID: "n2", URL: "http://127.0.0.1:19202", PeerURL: "quic://127.0.0.1:19102", PublicKey: rhiza.PeerPublicKey("compos-3peer", "n2", "test-voter-token-2")},
-		{ID: "n3", URL: "http://127.0.0.1:19203", PeerURL: "quic://127.0.0.1:19103", PublicKey: rhiza.PeerPublicKey("compos-3peer", "n3", "test-voter-token-3")},
+	for _, policy := range []rhiza.ObjectStoreDurability{rhiza.ObjectStoreDurabilityAsync, rhiza.ObjectStoreDurabilityBeforeAck} {
+		// The release gate reads recovery evidence on the parent test.
+		evidence := func(format string, args ...any) {
+			t.Logf(string(policy)+": "+format, args...)
+		}
+		t.Run(string(policy), func(t *testing.T) {
+			testThreeVoterQuorum(t, policy, evidence)
+		})
 	}
+}
+
+func testThreeVoterQuorum(t *testing.T, policy rhiza.ObjectStoreDurability, evidence func(string, ...any)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	client, err := minio.New(strings.TrimPrefix(strings.TrimPrefix(endpoint, "http://"), "https://"), &minio.Options{
-		Creds: credentials.NewStaticV4("compos", "compos-secret", ""), Secure: strings.HasPrefix(endpoint, "https://"),
-	})
+	var archive rhiza.Config
+	configureReleaseProvider(t, ctx, "s3", &archive)
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "RHIZA_") {
+			t.Setenv(key, "")
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const cluster = "compos-3peer"
+	tokens := []string{"test-voter-token-1", "test-voter-token-2", "test-voter-token-3"}
+	members := []rhiza.Member{
+		{ID: "n1", URL: "http://127.0.0.1:19201"},
+		{ID: "n2", URL: "http://127.0.0.1:19202"},
+		{ID: "n3", URL: "http://127.0.0.1:19203"},
+	}
+	var sockets []net.PacketConn
+	for i := range members {
+		conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sockets = append(sockets, conn)
+		t.Cleanup(func() { _ = conn.Close() })
+		members[i].PeerURL = "quic://" + conn.LocalAddr().String()
+		members[i].PublicKey = rhiza.PeerPublicKey(cluster, string(members[i].ID), tokens[i])
+	}
+	raw, err := json.Marshal(members)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.MakeBucket(ctx, "compos-rhiza", minio.MakeBucketOptions{Region: "us-east-1"}); err != nil {
-		if exists, lookupErr := client.BucketExists(ctx, "compos-rhiza"); lookupErr != nil || !exists {
-			t.Fatalf("create test bucket: %v", err)
+	t.Setenv("RHIZA_APP_MODE", "direct")
+	t.Setenv("RHIZA_CLUSTER_ID", cluster)
+	t.Setenv("RHIZA_CLUSTER_MEMBERS", string(raw))
+	t.Setenv("RHIZA_ADMIN_TOKEN", "test-peer-token")
+	t.Setenv("RHIZA_OBJSTORE_PROVIDER", "s3")
+	t.Setenv("RHIZA_OBJSTORE_ENDPOINT", archive.ObjStoreEndpoint)
+	t.Setenv("RHIZA_OBJSTORE_BUCKET", archive.ObjStoreBucket)
+	t.Setenv("RHIZA_OBJSTORE_REGION", archive.ObjStoreRegion)
+	t.Setenv("RHIZA_OBJSTORE_ACCESS_KEY", archive.ObjStoreAccessKey)
+	t.Setenv("RHIZA_OBJSTORE_SECRET_KEY", archive.ObjStoreSecretKey)
+	t.Setenv("RHIZA_OBJSTORE_INSECURE", "true")
+	// Mirror Compos's direct default explicitly: this test bypasses cmd/server.
+	t.Setenv("RHIZA_OBJSTORE_DURABILITY", string(policy))
+	// Parse the shared process environment serially before starting voters.
+	configs := make([]rhiza.Config, len(members))
+	for i, m := range members {
+		t.Setenv("RHIZA_NODE_ID", string(m.ID))
+		t.Setenv("RHIZA_DATA_DIR", t.TempDir())
+		t.Setenv("RHIZA_PEER_ADDR", sockets[i].LocalAddr().String())
+		t.Setenv("RHIZA_PEER_TOKEN", tokens[i])
+		c, err := managedruntime.AppConfigFromEnvironment()
+		if err != nil {
+			t.Fatal(err)
 		}
+		if c == nil || c.Local || len(c.Members) != 3 || c.PeerToken != tokens[i] || c.PeerAddr != sockets[i].LocalAddr().String() || c.ObjStoreEndpoint != archive.ObjStoreEndpoint || c.ObjStoreBucket != archive.ObjStoreBucket || c.ObjStoreDurability != policy {
+			t.Fatal("unexpected direct voter configuration")
+		}
+		configs[i] = *c
 	}
-	prefix := "compos-test-" + uuid.NewString()
-	dataDirs := []string{t.TempDir(), t.TempDir(), t.TempDir()}
-	config := func(index int) rhiza.Config {
-		member := members[index]
-		return rhiza.Config{
-			ClusterID: "compos-3peer", NodeID: string(member.ID), DataDir: dataDirs[index],
-			PeerAddr: member.PeerURL[len("quic://"):], AdminToken: "test-peer-token", Members: members,
-			PeerToken:        []string{"test-voter-token-1", "test-voter-token-2", "test-voter-token-3"}[index],
-			ObjStoreProvider: "s3", ObjStoreEndpoint: strings.TrimPrefix(strings.TrimPrefix(endpoint, "http://"), "https://"), ObjStoreBucket: "compos-rhiza", ObjStorePrefix: prefix,
-			ObjStoreRegion: "us-east-1", ObjStoreInsecure: true, ObjStoreAccessKey: "compos", ObjStoreSecretKey: "compos-secret",
-			ObjStoreDurability: rhiza.ObjectStoreDurabilityBeforeAck,
+	for _, conn := range sockets {
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
 		}
 	}
 	type result struct {
@@ -59,21 +107,36 @@ func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
 	opened := make(chan result, len(members))
 	for index := range members {
 		go func(index int) {
-			s, err := OpenRhiza(ctx, config(index))
+			s, err := OpenRhiza(ctx, configs[index])
 			opened <- result{index: index, store: s, err: err}
 		}(index)
 	}
 	stores := make([]*Store, len(members))
+	stop := func(i int) {
+		if s := stores[i]; s != nil {
+			stores[i] = nil
+			if err := s.Close(); err != nil {
+				t.Errorf("close voter %d: %v", i, err)
+			}
+		}
+	}
+	defer func() {
+		for i := range stores {
+			stop(i)
+		}
+	}()
+	var openErr error
 	for range members {
 		result := <-opened
 		if result.err != nil {
-			t.Fatal(result.err)
+			cancel()
+			openErr = errors.Join(openErr, result.err)
 		}
 		stores[result.index] = result.store
 	}
-	defer stores[0].Close()
-	defer stores[1].Close()
-	defer func() { _ = stores[2].Close() }()
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
 	for index, s := range stores {
 		for !s.Ready() {
 			select {
@@ -110,11 +173,12 @@ func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
 	if err := stores[0].ReadRow(ctx, ReadLinearizable, `SELECT COUNT(*) FROM workspaces WHERE key='same-key'`).Scan(&count); err != nil || succeeded != 1 || count != 1 {
 		t.Fatalf("concurrent unique-key writes succeeded=%d count=%d err=%v", succeeded, count, err)
 	}
-	if err := stores[2].Close(); err != nil {
-		t.Fatal(err)
+	stop(2)
+	if t.Failed() {
+		return
 	}
 	for {
-		probe, err := net.ListenPacket("udp", "127.0.0.1:19103")
+		probe, err := net.ListenPacket("udp", configs[2].PeerAddr)
 		if err == nil {
 			_ = probe.Close()
 			break
@@ -142,7 +206,7 @@ func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	lost := config(2)
+	lost := configs[2]
 	lost.DataDir = t.TempDir()
 	if unexpected, err := OpenRhiza(ctx, lost); !errors.Is(err, rhiza.ErrVoterStateLost) {
 		if unexpected != nil {
@@ -150,8 +214,9 @@ func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
 		}
 		t.Fatalf("lost voter state must fail closed: %v", err)
 	}
-	if err := stores[1].Close(); err != nil {
-		t.Fatal(err)
+	stop(1)
+	if t.Failed() {
+		return
 	}
 	if err := stores[0].ReadRow(ctx, ReadLocal, `SELECT COUNT(*) FROM workspaces WHERE id='after-stop'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("surviving peer cannot read its local state: count=%d err=%v", count, err)
@@ -172,12 +237,12 @@ func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
 	if !errors.Is(readErr, rhiza.ErrQuorumUnavailable) && !errors.Is(readErr, context.DeadlineExceeded) {
 		t.Fatalf("unexpected linearizable read result with only one of three voters: %v", readErr)
 	}
-	t.Logf("without quorum: write=%v; linearizable read=%v", writeErr, readErr)
-	recovered, err := OpenRhiza(ctx, config(1))
+	evidence("without quorum: write=%v; linearizable read=%v", writeErr, readErr)
+	recovered, err := OpenRhiza(ctx, configs[1])
 	if err != nil {
 		t.Fatalf("restore quorum with retained voter state: %v", err)
 	}
-	defer recovered.Close()
+	stores[1] = recovered
 	for !recovered.Ready() {
 		select {
 		case <-ctx.Done():
@@ -196,7 +261,9 @@ func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
 	if err != nil || confirmed.State != rhiza.ResolveExecuteRetained || confirmed.Receipt == nil || confirmed.Receipt.Status != rhiza.MutationCommitted {
 		t.Fatalf("resolve acknowledged control request: result=%+v err=%v", confirmed, err)
 	}
-	t.Log("acknowledged control request resolved as committed")
+	// ResolveExecute observes a retained receipt. Even a confirmed async
+	// barrier does not prove that the archive contained this write at ACK.
+	evidence("acknowledged control request resolved as committed; configured barrier=%s", confirmed.Durability)
 	resolved, err := recovered.rhiza.ResolveExecute(ctx, request)
 	if err != nil {
 		t.Fatalf("resolve unacknowledged request after recovery: %v", err)
@@ -221,17 +288,17 @@ func TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops(t *testing.T) {
 		default:
 			t.Fatalf("unexpected resolved receipt: %+v", resolved.Receipt)
 		}
-		t.Logf("unacknowledged quorum-loss request resolved: state=%s status=%s durability=%s rows=%d", resolved.State, resolved.Receipt.Status, resolved.Durability, count)
+		evidence("unacknowledged quorum-loss request resolved: state=%s status=%s durability=%s rows=%d", resolved.State, resolved.Receipt.Status, resolved.Durability, count)
 	case rhiza.ResolveExecuteUnknownOrExpired:
-		t.Logf("quorum-loss request remains unknown or expired; observed rows=%d", count)
+		evidence("quorum-loss request remains unknown or expired; observed rows=%d", count)
 	default:
 		t.Fatalf("unexpected resolution: %+v", resolved)
 	}
-	restarted, err := OpenRhiza(ctx, config(2))
+	restarted, err := OpenRhiza(ctx, configs[2])
 	if err != nil {
 		t.Fatalf("restart stopped peer: %v", err)
 	}
-	defer restarted.Close()
+	stores[2] = restarted
 	for {
 		err = restarted.ReadRow(ctx, ReadLocal, `SELECT COUNT(*) FROM workspaces WHERE id IN ('before-stop','after-stop') OR key='same-key'`).Scan(&count)
 		if err == nil && count == 3 && restarted.Ready() {

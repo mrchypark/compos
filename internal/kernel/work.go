@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mrchypark/compos/internal/jsonvalue"
 	"github.com/mrchypark/compos/internal/store"
 )
 
@@ -722,7 +723,7 @@ func validateExecutionGraphAcyclic(ctx context.Context, tx store.Tx, workspace, 
 				return reject("precondition_failed", refKind+" spec revision "+ref+" does not exist")
 			}
 			var child map[string]any
-			if err := json.Unmarshal([]byte(raw), &child); err != nil {
+			if err := decodeJSON([]byte(raw), &child); err != nil {
 				return err
 			}
 			if err := visit(ref, refKind, child); err != nil {
@@ -832,6 +833,11 @@ func validateExecutionPolicy(binding map[string]any) error {
 				}
 			case float64:
 				if value < 0 {
+					return reject("schema_mismatch", "function spec.binding.retry_policy.backoff must not be negative")
+				}
+			case json.Number:
+				n, err := value.Float64()
+				if err != nil || n < 0 {
 					return reject("schema_mismatch", "function spec.binding.retry_policy.backoff must not be negative")
 				}
 			default:
@@ -1454,7 +1460,8 @@ func conductorActorType(kind string) string {
 }
 
 func externalResultDigest(runtimeStatus string, output map[string]any, errorClass, errorDetail string) string {
-	return digestJSON([]byte(canonical(map[string]any{"runtime_status": runtimeStatus, "output": output, "error_class": errorClass, "error_detail": errorDetail})))
+	digest, _ := jsonvalue.DigestV2(map[string]any{"runtime_status": runtimeStatus, "output": output, "error_class": errorClass, "error_detail": errorDetail})
+	return digest
 }
 
 func recordFunctionResult(ctx context.Context, tx store.Tx, principal string, c Command, p map[string]any) (effect, error) {
@@ -1729,7 +1736,7 @@ func loadSpec(ctx context.Context, tx store.Tx, workspace, id, kind string) (map
 		return nil, reject("precondition_failed", kind+" spec revision does not exist")
 	}
 	var spec map[string]any
-	if err := json.Unmarshal([]byte(payload), &spec); err != nil {
+	if err := decodeJSON([]byte(payload), &spec); err != nil {
 		return nil, err
 	}
 	return spec, nil
@@ -1779,7 +1786,7 @@ func workTask(ctx context.Context, tx store.Tx, workspace, stream string) (strin
 		return "", nil, err
 	}
 	var opened map[string]any
-	if err := json.Unmarshal([]byte(payload), &opened); err != nil {
+	if err := decodeJSON([]byte(payload), &opened); err != nil {
 		return "", nil, err
 	}
 	contextValue, _ := opened["context"].(map[string]any)

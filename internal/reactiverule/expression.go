@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/mrchypark/compos/internal/jsonvalue"
 )
 
 const maxDepth = 32
@@ -176,16 +177,17 @@ func evaluate(value any, data map[string]any, depth int) (any, error) {
 			}
 			return values[len(values)-1], nil
 		case "===", "==":
-			return reflect.DeepEqual(values[0], values[1]), nil
+			return jsonvalue.Equal(values[0], values[1]), nil
 		case "!==", "!=":
-			return !reflect.DeepEqual(values[0], values[1]), nil
+			return !jsonvalue.Equal(values[0], values[1]), nil
 		case ">", ">=", "<", "<=":
-			left, leftOK := numeric(values[0])
-			right, rightOK := numeric(values[1])
+			left, leftOK := jsonvalue.Number(values[0])
+			right, rightOK := jsonvalue.Number(values[1])
 			if !leftOK || !rightOK {
 				return false, nil
 			}
-			return map[string]bool{">": left > right, ">=": left >= right, "<": left < right, "<=": left <= right}[operator], nil
+			cmp := left.Cmp(right)
+			return map[string]bool{">": cmp > 0, ">=": cmp >= 0, "<": cmp < 0, "<=": cmp <= 0}[operator], nil
 		case "in":
 			switch container := values[1].(type) {
 			case string:
@@ -193,7 +195,7 @@ func evaluate(value any, data map[string]any, depth int) (any, error) {
 				return ok && strings.Contains(container, text), nil
 			case []any:
 				for _, item := range container {
-					if reflect.DeepEqual(item, values[0]) {
+					if jsonvalue.Equal(item, values[0]) {
 						return true, nil
 					}
 				}
@@ -239,24 +241,14 @@ func truthy(value any) bool {
 		return value != ""
 	case float64:
 		return value != 0
+	case json.Number:
+		n, ok := jsonvalue.Number(value)
+		return ok && n.Sign() != 0
 	case int:
 		return value != 0
 	case int64:
 		return value != 0
 	default:
 		return true
-	}
-}
-
-func numeric(value any) (float64, bool) {
-	switch value := value.(type) {
-	case float64:
-		return value, true
-	case int:
-		return float64(value), true
-	case int64:
-		return float64(value), true
-	default:
-		return 0, false
 	}
 }

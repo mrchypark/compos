@@ -4,21 +4,23 @@ set -eu
 results=${1:?results directory required}
 mode=${2:-full}
 case "$mode" in
-  recovery) tests='ArchiveRecovery|Replay|CrashRecovery'; names='ArchiveRecovery Replay CrashRecovery' ;;
-  full) tests='ArchiveRecovery|Replay|CrashRecovery'; names='ArchiveRecovery Replay CrashRecovery' ;;
+  recovery|full) ;;
   *) echo "unknown storage gate mode: $mode" >&2; exit 2 ;;
 esac
+# Async restore requires successful App.Close. Only the separate before-ack
+# crash test checks recovery after a forced stop immediately following ACK.
+names='TestDirectRhizaAppAsyncRestore TestReleaseSingleNodeArchiveRecovery TestReleaseSingleNodeReplay TestReleaseSingleNodeCrashRecovery'
+tests=$(printf '%s' "$names" | tr ' ' '|')
 mkdir -p "$results"
 status=0
 go test -json -count=1 -timeout=15m ./internal/store \
-  -run "^TestReleaseSingleNode($tests)$" \
+  -run "^($tests)$" \
   > "$results/storage.jsonl" 2> "$results/storage-stderr.log" || status=$?
 cat "$results/storage-stderr.log" >&2
 cat "$results/storage.jsonl"
 blocked=0
 : > "$results/storage-coverage.env"
-for suffix in $names; do
-  name=TestReleaseSingleNode$suffix
+for name in $names; do
   if ! jq -se --arg name "$name" \
     'any(.[]; .Action == "pass" and .Test == $name) and
      all(.[]; (((.Test // "") | . == $name or startswith($name + "/")) | not) or (.Action != "skip" and .Action != "fail"))' "$results/storage.jsonl" >/dev/null; then

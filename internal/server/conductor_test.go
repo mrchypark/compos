@@ -382,16 +382,19 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 		t.Fatal(err)
 	}
 	defer server.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var status string
-		if err := db.DB().QueryRow(`SELECT status FROM adapter_inbound_events WHERE inbound_event_id='cb_recover'`).Scan(&status); err == nil && status == "reduced" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("pending Conductor callback was not recovered")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err := server.reducePendingConductorCallbacks(ctx); err == nil || !strings.Contains(err.Error(), "commit_unknown") {
+		t.Fatalf("unresolved callback error=%v", err)
+	}
+	var pendingStatus string
+	var recoveredCommands int
+	if err := db.DB().QueryRow(`SELECT status FROM adapter_inbound_events WHERE inbound_event_id='cb_recover'`).Scan(&pendingStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB().QueryRow(`SELECT COUNT(*) FROM command_ledger WHERE idempotency_key='conductor:cb_recover'`).Scan(&recoveredCommands); err != nil {
+		t.Fatal(err)
+	}
+	if pendingStatus != "appended" || recoveredCommands != 0 {
+		t.Fatalf("status=%s resubmissions=%d", pendingStatus, recoveredCommands)
 	}
 
 	callback := map[string]any{
@@ -433,6 +436,15 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 	}
 	if response := call(callback); response.Code != http.StatusOK {
 		t.Fatalf("duplicate callback status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, err := db.DB().Exec(`UPDATE adapter_inbound_events SET status='appended' WHERE inbound_event_id='cb_exec_1'`); err != nil {
+		t.Fatal(err)
+	}
+	if response := call(callback); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status":"reduced"`) {
+		t.Fatalf("ledger-only recovery status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, err := db.DB().Exec(`UPDATE adapter_inbound_events SET status='reduced' WHERE inbound_event_id='cb_exec_1'`); err != nil {
+		t.Fatal(err)
 	}
 	converged := make(map[string]any, len(callback))
 	for key, value := range callback {
@@ -480,7 +492,7 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 			t.Fatal(err)
 		}
 	}
-	if inbound != 4 || ledger != 3 || activities != 2 || outbox != 4 || projections != 2 || terminal != 1 {
+	if inbound != 4 || ledger != 2 || activities != 1 || outbox != 3 || projections != 1 || terminal != 1 {
 		t.Fatalf("inbound=%d ledger=%d activities=%d outbox=%d projections=%d terminal=%d", inbound, ledger, activities, outbox, projections, terminal)
 	}
 	var inboundStatus string

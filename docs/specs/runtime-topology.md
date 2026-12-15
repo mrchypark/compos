@@ -14,10 +14,17 @@ flowchart LR
 
 The Go server and Kernel are the only canonical runtime. `standalone/sqlite`
 supports one active server per database. `standalone/rhiza` runs one embedded
-Rhiza node. `ha/rhiza` uses multiple Rhiza members and requires object-store
-`before-ack` durability. No standalone database server is started.
+Rhiza node. `ha/rhiza` uses multiple Rhiza members and a shared object store.
+No standalone database server is started. New `RHIZA_APP_MODE=direct`
+environment deployments default to `async` without a PVC config. The
+managed example sets `Storage.objstore_durability=async` explicitly.
+[Local DR](../rhiza-dr.md) uses `RHIZA_OBJSTORE_DURABILITY=async`. Drain writes
+and check shutdown errors. Only published data is restored; acknowledged
+writes can be lost if the writer stops before publication.
+The operator-injected `RHIZA_CLUSTER_UID` selects managed mode automatically;
+startup requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
 
-Compos leaves `Local` false. With no members configured, Rhiza uses a QuePaxa
+With `Local=false` and no members configured, Rhiza uses a QuePaxa
 single voter with quorum one; copies of one identity in separate data directories
 form independent quorums and do not automatically fence one another. For this
 configuration and Rhiza Local mode, deployments using object storage must ensure

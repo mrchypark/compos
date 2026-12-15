@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,8 +22,8 @@ func testArchiveRecoveryRetainsRequestReplay(t *testing.T, provider string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	config := rhiza.Config{
-		ClusterID: "release-replay", NodeID: "node-1", DataDir: t.TempDir(),
-		PeerAddr: "127.0.0.1:0", ObjStoreDurability: rhiza.ObjectStoreDurabilityBeforeAck,
+		ClusterID: "release-replay", NodeID: "node-1", DataDir: filepath.Join(t.TempDir(), "data"),
+		Local: true, ObjStoreDurability: rhiza.ObjectStoreDurabilityBeforeAck,
 	}
 	configureReleaseProvider(t, ctx, provider, &config)
 	original, err := OpenRhiza(ctx, config)
@@ -36,7 +38,7 @@ func testArchiveRecoveryRetainsRequestReplay(t *testing.T, provider string) {
 	if err := original.Close(); err != nil {
 		t.Fatal(err)
 	}
-	config.DataDir = t.TempDir()
+	setAsideStoppedLocalRoot(t, config.DataDir)
 	recovered, err := OpenRhiza(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -55,5 +57,17 @@ func testArchiveRecoveryRetainsRequestReplay(t *testing.T, provider string) {
 	var count int
 	if err := recovered.ReadRow(ctx, ReadLinearizable, `SELECT COUNT(*) FROM workspaces`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("workspace count=%d err=%v", count, err)
+	}
+}
+
+// Call only after Close or Wait. Restore at the same path without any
+// surviving local files, keeping the original writer's root intact.
+func setAsideStoppedLocalRoot(t *testing.T, root string) {
+	t.Helper()
+	if err := os.Rename(root, root+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatalf("expected absent data root before recovery, got %v", err)
 	}
 }

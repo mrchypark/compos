@@ -7,10 +7,11 @@ import (
 	"testing"
 
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/managedsql"
 )
 
 func TestRhizaAvailabilityErrorsAreRetryable(t *testing.T) {
-	for _, err := range []error{rhiza.ErrNotReady, rhiza.ErrQuorumUnavailable, rhiza.ErrDurabilityUnavailable, rhiza.ErrCommitUnknown} {
+	for _, err := range []error{rhiza.ErrNotReady, rhiza.ErrQuorumUnavailable, rhiza.ErrDurabilityUnavailable} {
 		var rejected *CommandError
 		if !errors.As(rhizaAvailabilityError(err), &rejected) || rejected.Outcome != "quorum_unavailable" || !rejected.Retryable {
 			t.Fatalf("error=%v classified=%v", err, rhizaAvailabilityError(err))
@@ -19,6 +20,21 @@ func TestRhizaAvailabilityErrorsAreRetryable(t *testing.T) {
 	ordinary := errors.New("ordinary failure")
 	if got := rhizaAvailabilityError(ordinary); got != ordinary {
 		t.Fatalf("ordinary error was classified: %v", got)
+	}
+}
+
+func TestRhizaUnknownCommitIsNotAdvertisedAsRetryable(t *testing.T) {
+	var rejected *CommandError
+	if !errors.As(rhizaAvailabilityError(rhiza.ErrCommitUnknown), &rejected) || rejected.Outcome != "commit_unknown" || rejected.Retryable {
+		t.Fatalf("unexpected classification: %+v", rejected)
+	}
+}
+
+func TestRhizaNotSubmittedDistinguishedFromOlderUnknown(t *testing.T) {
+	var rejected *CommandError
+	err := &managedsql.SQLNotSubmittedError{RecoveryRequired: true, Cause: rhiza.ErrCommitUnknown}
+	if !errors.As(rhizaAvailabilityError(err), &rejected) || rejected.Outcome != "sql_not_submitted" || rejected.Retryable {
+		t.Fatalf("unexpected classification: %+v", rejected)
 	}
 }
 

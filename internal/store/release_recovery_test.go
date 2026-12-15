@@ -2,21 +2,24 @@ package store
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/mrchypark/rhiza"
 )
 
-// Exercise recovery after graceful close in the non-local single-node mode used by cmd/server.
+// Only a store created in Local mode can use this single-node DR procedure.
 func TestReleaseSingleNodeArchiveRecovery(t *testing.T) {
 	for _, provider := range releaseProviders() {
 		t.Run(provider, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			config := rhiza.Config{
-				ClusterID: "release-recovery", NodeID: "node-1", DataDir: t.TempDir(),
-				PeerAddr: "127.0.0.1:0", ObjStoreDurability: rhiza.ObjectStoreDurabilityBeforeAck,
+				ClusterID: "release-recovery", NodeID: "node-1", Local: true,
+				DataDir:            filepath.Join(t.TempDir(), "data"),
+				ObjStoreDurability: rhiza.ObjectStoreDurabilityBeforeAck,
 			}
 			configureReleaseProvider(t, ctx, provider, &config)
 			original, err := OpenRhiza(ctx, config)
@@ -30,10 +33,16 @@ func TestReleaseSingleNodeArchiveRecovery(t *testing.T) {
 			if err := original.Close(); err != nil {
 				t.Fatal(err)
 			}
-			config.DataDir = t.TempDir()
+			// Set aside the entire closed root, preserving the archive and binding.
+			if err := os.Rename(config.DataDir, config.DataDir+".offline"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(config.DataDir); !os.IsNotExist(err) {
+				t.Fatalf("expected absent data root before recovery, got %v", err)
+			}
 			recovered, err := OpenRhiza(ctx, config)
 			if err != nil {
-				t.Fatalf("open from archive with empty data directory: %v", err)
+				t.Fatalf("restore Local archive with absent data root: %v", err)
 			}
 			defer recovered.Close()
 			var name string

@@ -73,10 +73,12 @@ type ChangeErrorDetails struct {
 }
 
 type CommandError struct {
-	Outcome   string
-	Message   string
-	Retryable bool
-	Details   *ChangeErrorDetails
+	Outcome          string
+	Message          string
+	Retryable        bool
+	Details          *ChangeErrorDetails
+	RequestID        string
+	RecoveryRequired bool
 }
 
 func (e *CommandError) Error() string { return fmt.Sprintf("%s: %s", e.Outcome, e.Message) }

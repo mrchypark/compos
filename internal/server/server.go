@@ -11,12 +11,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/mrchypark/compos/internal/kernel"
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/network"
 )
 
 type Server struct {
@@ -29,6 +32,8 @@ type Server struct {
 	conductorWake           chan struct{}
 	conductorCancel         context.CancelFunc
 	conductorDone           chan struct{}
+	conductorExecute        func(context.Context, string, kernel.Command) (kernel.Receipt, error)
+	reactiveExecute         func(context.Context, string, kernel.Command) (kernel.Receipt, error)
 	workflowWake            chan struct{}
 	workflowCancel          context.CancelFunc
 	workflowDone            chan struct{}
@@ -37,6 +42,9 @@ type Server struct {
 	searchKey               string
 	searchClient            *http.Client
 	searchSyncerWorkspaceID string
+	reactiveFresh           sync.Map
+	reactiveScanMu          sync.Mutex
+	reactiveCursors         [2]reactiveCursor
 }
 
 func New(s *store.Store) *Server {
@@ -65,9 +73,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !s.store.Ready() {
+			http.Error(w, "database not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	s.mux.HandleFunc("POST /internal/v1/rhiza/recover-sql", s.recoverRhizaSQL)
 	s.mux.HandleFunc("GET /api/v1/health", s.health)
 	s.mux.HandleFunc("GET /api/v1/search-syncer/workspace", s.searchSyncerWorkspace)
 	s.mux.HandleFunc("POST /api/v1/workspaces", s.createWorkspace)
+	s.mux.HandleFunc("POST /api/v1/workspace-creation-result", s.resolveWorkspaceCreation)
+	s.mux.HandleFunc("POST /api/v1/kernel/command-result", s.resolveCommand)
 	s.mux.HandleFunc("GET /api/v1/kernel/command-registry", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]any{"commands": kernel.Registry()})
 	})
@@ -126,7 +144,13 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		problem(w, 503, "storage_unavailable", "storage", true, err.Error())
 		return
 	}
-	write(w, 200, map[string]any{"status": "ok", "storage": map[string]any{"kind": s.store.Kind(), "cluster_id": s.store.ClusterID(), "ready": s.store.Ready()}})
+	storage := map[string]any{"kind": s.store.Kind(), "cluster_id": s.store.ClusterID(), "ready": s.store.Ready()}
+	if s.store.ExperimentalManaged() {
+		storage["safety"] = "experimental_unsafe"
+		storage["durable_original_record"] = false
+		storage["cross_pod_coordination"] = false
+	}
+	write(w, 200, map[string]any{"status": "ok", "storage": storage})
 }
 
 func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -194,15 +218,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
-		if err.Error() == "idempotency conflict" {
-			problem(w, 409, "idempotency_conflict", "conflict", false, "idempotency key was already used")
-			return
-		}
-		if err.Error() == "workspace key conflict" {
-			problem(w, 409, "workspace_key_conflict", "conflict", false, "workspace key is already in use")
-			return
-		}
-		problem(w, 500, "internal_error", "storage", true, err.Error())
+		workspaceError(w, err)
 		return
 	}
 	if created {
@@ -211,6 +227,17 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 		data := response.(map[string]any)["data"].(map[string]any)
 		data["created"], data["status"] = false, "duplicate"
 		write(w, 200, response)
+	}
+}
+
+func workspaceError(w http.ResponseWriter, err error) {
+	switch err.Error() {
+	case "idempotency conflict":
+		problem(w, 409, "idempotency_conflict", "conflict", false, "idempotency key was already used")
+	case "workspace key conflict":
+		problem(w, 409, "workspace_key_conflict", "conflict", false, "workspace key is already in use")
+	default:
+		dbError(w, err)
 	}
 }
 
@@ -259,6 +286,10 @@ func (s *Server) createWorkspaceRhiza(ctx context.Context, principal, name, key,
 	applyErr := s.store.ApplyStatements(ctx, "workspace:"+uuid.NewString(), statements)
 	if applyErr == nil {
 		return response, true, nil
+	}
+	var notSubmitted *managedsql.SQLNotSubmittedError
+	if errors.As(applyErr, &notSubmitted) || errors.Is(applyErr, rhiza.ErrCommitUnknown) {
+		return nil, false, applyErr
 	}
 	if existing, storedHash, err := readRequest(); err == nil {
 		if storedHash != requestHash {
@@ -719,9 +750,9 @@ func (s *Server) listLedger(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getLedger(w http.ResponseWriter, r *http.Request) {
 	var result string
-	err := s.store.ReadRow(r.Context(), store.ReadLocal, `SELECT result_json FROM command_ledger WHERE workspace_id=? AND command_id=?`, r.PathValue("workspace_id"), r.PathValue("command_id")).Scan(&result)
+	err := s.store.ReadRow(r.Context(), store.ReadLinearizable, `SELECT result_json FROM command_ledger WHERE workspace_id=? AND command_id=?`, r.PathValue("workspace_id"), r.PathValue("command_id")).Scan(&result)
 	if errors.Is(err, sql.ErrNoRows) {
-		problem(w, 404, "not_found", "request", false, "command ledger entry not found")
+		problem(w, 404, "not_found", "request", false, "command ledger entry not observed; this does not establish non-execution")
 		return
 	}
 	if err != nil {
@@ -789,8 +820,15 @@ func (s *Server) projectionEvents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) projectionSnapshot(w http.ResponseWriter, r *http.Request) {
 	workspace := r.PathValue("workspace_id")
 	var sequence int64
-	_ = s.store.ReadRow(r.Context(), store.ReadLocal, `SELECT COALESCE(MAX(projection_sequence),0) FROM projection_events WHERE workspace_id=?`, workspace).Scan(&sequence)
-	objects, err := s.snapshotObjects(r.Context(), workspace)
+	var objects []any
+	_, err := s.store.ReadSnapshot(r.Context(), store.ReadLinearizable, func(reader store.SnapshotReader) error {
+		if err := reader.ReadRow(r.Context(), `SELECT COALESCE(MAX(projection_sequence),0) FROM projection_events WHERE workspace_id=?`, workspace).Scan(&sequence); err != nil {
+			return err
+		}
+		var err error
+		objects, err = s.snapshotObjects(r.Context(), reader, workspace)
+		return err
+	})
 	if err != nil {
 		dbError(w, err)
 		return
@@ -805,31 +843,24 @@ func (s *Server) projectionSnapshot(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, map[string]any{"snapshot": snapshot, "consistency": consistency("canonical_linearizable")})
 }
 
-func (s *Server) snapshotObjects(ctx context.Context, workspace string) ([]any, error) {
-	rows, err := s.store.ReadRows(ctx, store.ReadLocal, `SELECT id FROM object_instances WHERE workspace_id=? AND archived_at IS NULL ORDER BY id`, workspace)
+func (s *Server) snapshotObjects(ctx context.Context, reader store.SnapshotReader, workspace string) ([]any, error) {
+	rows, err := reader.ReadRows(ctx, `SELECT i.id,i.object_type_id,t.key,i.title,i.payload_json,i.state_key,i.object_type_schema_version,i.version,i.created_at,i.updated_at FROM object_instances i LEFT JOIN object_types t ON t.workspace_id=i.workspace_id AND t.id=i.object_type_id WHERE i.workspace_id=? AND i.archived_at IS NULL ORDER BY i.id`, workspace)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	ids := []string{}
+	data := []any{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, typeID, typeKey, title, payload, created, updated string
+		var state sql.NullString
+		var schemaVersion, version int64
+		if err := rows.Scan(&id, &typeID, &typeKey, &title, &payload, &state, &schemaVersion, &version, &created, &updated); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		data = append(data, map[string]any{"id": id, "object_type_id": typeID, "object_type_key": typeKey, "object_type_schema_version": schemaVersion, "title": title, "values": raw(payload), "state_key": nullableString(state.String), "version": version, "created_at": created, "updated_at": updated, "workspace_id": workspace})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	data := make([]any, 0, len(ids))
-	for _, id := range ids {
-		item, err := s.object(ctx, workspace, id)
-		if err != nil {
-			return nil, err
-		}
-		item["workspace_id"] = workspace
-		data = append(data, item)
 	}
 	return data, nil
 }
@@ -898,6 +929,9 @@ func (s *Server) appendAdapterEventRhiza(ctx context.Context, id, workspaceID, a
 		return existingID, existingHash, existingAt, err
 	}
 	if existingID, existingHash, existingAt, err := readExisting(); err == nil {
+		if strings.HasPrefix(payloadHash, "sha256:v2:") && !strings.HasPrefix(existingHash, "sha256:v2:") {
+			return "", "", false, errors.New("legacy callback intent is unresolved")
+		}
 		if existingHash != payloadHash {
 			return "", "", false, errors.New("adapter event idempotency conflict")
 		}
@@ -915,6 +949,9 @@ func (s *Server) appendAdapterEventRhiza(ctx context.Context, id, workspaceID, a
 	existingID, existingHash, existingAt, readErr := readExisting()
 	if readErr != nil {
 		return "", "", false, readErr
+	}
+	if strings.HasPrefix(payloadHash, "sha256:v2:") && !strings.HasPrefix(existingHash, "sha256:v2:") {
+		return "", "", false, errors.New("legacy callback intent is unresolved")
 	}
 	if existingHash != payloadHash {
 		return "", "", false, errors.New("adapter event idempotency conflict")
@@ -950,7 +987,31 @@ func problemDetails(w http.ResponseWriter, status int, code, category string, re
 	write(w, status, map[string]any{"error": errorBody})
 }
 func dbError(w http.ResponseWriter, err error) {
-	problem(w, 500, "internal_error", "storage", true, err.Error())
+	var notSubmitted *managedsql.SQLNotSubmittedError
+	if errors.As(err, &notSubmitted) {
+		var pending *store.UnknownSQLCommit
+		body := map[string]any{"code": "sql_not_submitted", "category": "storage", "retryable": false, "message": "This SQL call was not submitted; an earlier pending outcome may still require recovery", "recovery_required": notSubmitted.RecoveryRequired}
+		if errors.As(err, &pending) {
+			body["request_id"] = pending.RequestID
+		}
+		write(w, 503, map[string]any{"error": body})
+		return
+	}
+	var unknown *store.UnknownSQLCommit
+	if errors.As(err, &unknown) {
+		write(w, 503, map[string]any{"error": map[string]any{"code": "commit_unknown", "category": "storage", "retryable": false, "message": "Original outcome unknown; do not submit a replacement", "request_id": unknown.RequestID, "recovery_scope": "same_process_only", "durable_original_record": false}})
+		return
+	}
+	if errors.Is(err, rhiza.ErrCommitUnknown) {
+		body := map[string]any{"code": "commit_unknown", "category": "storage", "retryable": false, "message": "Original outcome unknown; do not submit a replacement"}
+		var detail *network.CommitUnknownError
+		if errors.As(err, &detail) && detail.RequestID != "" {
+			body["request_id"] = detail.RequestID
+		}
+		write(w, 503, map[string]any{"error": body})
+		return
+	}
+	problem(w, 500, "internal_error", "storage", false, err.Error())
 }
 func commandError(w http.ResponseWriter, err error) {
 	var e *kernel.CommandError
@@ -973,16 +1034,61 @@ func commandError(w http.ResponseWriter, err error) {
 	case "unsupported_storage":
 		status = http.StatusNotImplemented
 		category = "storage"
-	case "quorum_unavailable":
+	case "quorum_unavailable", "commit_unknown", "sql_not_submitted":
 		status = http.StatusServiceUnavailable
 		category = "storage"
 	}
+	if e.RequestID != "" || e.Outcome == "sql_not_submitted" {
+		body := map[string]any{"code": e.Outcome, "category": category, "retryable": e.Retryable, "message": e.Message, "request_id": e.RequestID}
+		if e.RequestID != "" {
+			body["recovery_scope"] = "same_process_only"
+			body["durable_original_record"] = false
+		}
+		if e.Outcome == "sql_not_submitted" {
+			body["recovery_required"] = e.RecoveryRequired
+		}
+		if e.RequestID == "" {
+			delete(body, "request_id")
+		}
+		if e.Details != nil {
+			body["details"] = e.Details
+		}
+		write(w, status, map[string]any{"error": body})
+		return
+	}
 	problemDetails(w, status, e.Outcome, category, e.Retryable, e.Message, e.Details)
 }
+
+// recoverRhizaSQL resolves only the original retained by the managed Host.
+// Like other internal endpoints it must be restricted by the deployment gateway.
+func (s *Server) recoverRhizaSQL(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RequestID string `json:"request_id"`
+	}
+	if !decodeLimit(w, r, &req, 4096) {
+		return
+	}
+	if req.RequestID == "" || len(req.RequestID) > 64 {
+		problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "invalid request_id")
+		return
+	}
+	receipt, err := s.store.RecoverManagedSQL(r.Context(), req.RequestID)
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "commit_unknown", "storage", false, "original outcome unavailable on this process; Compos has no durable cross-Pod recovery record; do not submit a replacement")
+		return
+	}
+	write(w, http.StatusOK, map[string]any{"request_id": req.RequestID, "receipt": receipt})
+}
 func principal(*http.Request) string { return "local" }
-func raw(s string) any               { var v any; _ = json.Unmarshal([]byte(s), &v); return v }
-func canonical(v any) string         { b, _ := json.Marshal(v); return string(b) }
-func sha(raw []byte) string          { return fmt.Sprintf("sha256:%x", kernelHash(raw)) }
+func raw(s string) any {
+	var v any
+	d := json.NewDecoder(strings.NewReader(s))
+	d.UseNumber()
+	_ = d.Decode(&v)
+	return v
+}
+func canonical(v any) string { b, _ := json.Marshal(v); return string(b) }
+func sha(raw []byte) string  { return fmt.Sprintf("sha256:%x", kernelHash(raw)) }
 func kernelHash(raw []byte) [32]byte {
 	var v any
 	if json.Unmarshal(raw, &v) == nil {

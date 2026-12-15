@@ -25,7 +25,7 @@ while [ "$attempt" -lt 60 ]; do
 done
 if [ "$ready" -ne 1 ]; then echo "HA provider did not start: $endpoint" >&2; exit 1; fi
 status=0
-COMPOS_RHIZA_CLUSTER_TEST_ENDPOINT="http://$endpoint" go test -json -count=1 -timeout=5m ./internal/store \
+COMPOS_RELEASE_S3_ENDPOINT="$endpoint" go test -json -count=1 -timeout=5m ./internal/store \
   -run '^TestEmbeddedRhizaThreePeersKeepWritingAfterOneStops$' \
   > "$results/ha-quorum.jsonl" 2> "$results/ha-quorum-stderr.log" || status=$?
 cat "$results/ha-quorum-stderr.log" >&2

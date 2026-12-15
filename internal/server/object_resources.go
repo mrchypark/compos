@@ -320,6 +320,7 @@ func decodeTypedObjectBody(w http.ResponseWriter, r *http.Request, body *typedOb
 		return false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(body); err != nil {
 		problem(w, http.StatusBadRequest, "invalid_request", "validation", false, "invalid JSON request")
@@ -334,6 +335,7 @@ func decodeTypedObjectBody(w http.ResponseWriter, r *http.Request, body *typedOb
 
 func rejectDuplicateJSONKeys(raw []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
 	if err := checkJSONKeys(decoder, 0); err != nil {
 		return err
 	}
