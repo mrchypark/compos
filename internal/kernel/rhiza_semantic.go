@@ -2,7 +2,6 @@ package kernel
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
@@ -16,7 +15,7 @@ func (e *Executor) loadSpecRhiza(ctx context.Context, workspace, id, kind string
 	one := int64(1)
 	*statements = append(*statements, rhiza.SQLStatement{SQL: `SELECT 1 FROM spec_revisions WHERE workspace_id=? AND id=? AND kind=? AND payload_json=?`, Args: []any{workspace, id, kind, payload}, WantRows: true, ExpectedReturnedRows: &one})
 	var spec map[string]any
-	if err := json.Unmarshal([]byte(payload), &spec); err != nil {
+	if err := decodeJSON([]byte(payload), &spec); err != nil {
 		return nil, err
 	}
 	return spec, nil

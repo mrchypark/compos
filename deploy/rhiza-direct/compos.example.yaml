@@ -1,0 +1,59 @@
+# New Local=true only. Never reuse nonlocal data, scale out or share claims.
+# General async profile: acknowledged writes can be missing from the archive.
+# For an orderly shutdown and restore test see ../rhiza-dr/direct.env.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: compos-direct
+  namespace: replace-me
+spec:
+  serviceName: compos-direct
+  replicas: 1
+  selector:
+    matchLabels: {app: compos-direct}
+  template:
+    metadata:
+      labels: {app: compos-direct}
+    spec:
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: compos
+          image: example.invalid/compos:replace-me
+          ports:
+            - {name: http, containerPort: 7878}
+          readinessProbe:
+            timeoutSeconds: 6
+            httpGet: {path: /readyz, port: http}
+          env:
+            - {name: RHIZA_APP_MODE, value: "direct"}
+            - {name: RHIZA_LOCAL, value: "true"}
+            - {name: RHIZA_CLUSTER_ID, value: compos-direct}
+            - {name: RHIZA_NODE_ID, value: node-1}
+            - {name: RHIZA_DATA_DIR, value: /data/node}
+            - {name: RHIZA_OBJSTORE_PROVIDER, value: filesystem}
+            - {name: RHIZA_OBJSTORE_DIR, value: /objects/store}
+            - {name: RHIZA_OBJSTORE_DURABILITY, value: "async"}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: objects, mountPath: /objects}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOncePod]
+        resources: {requests: {storage: 10Gi}}
+    - metadata: {name: objects}
+      spec:
+        accessModes: [ReadWriteOncePod]
+        resources: {requests: {storage: 10Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: compos-direct
+  namespace: replace-me
+spec:
+  clusterIP: None
+  selector: {app: compos-direct}
+  ports:
+    - {name: http, port: 7878, targetPort: http}

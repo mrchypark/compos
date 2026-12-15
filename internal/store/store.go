@@ -9,9 +9,12 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/network"
 	sqlite3driver "github.com/ncruces/go-sqlite3/driver"
 	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
@@ -31,13 +34,26 @@ type Options struct {
 }
 
 type Store struct {
-	db      *sql.DB
-	dsn     string
-	path    string
-	close   func() error
-	kind    string
-	cluster string
-	rhiza   *rhiza.DB
+	db              *sql.DB
+	dsn             string
+	path            string
+	close           func() error
+	kind            string
+	cluster         string
+	rhiza           *rhiza.DB
+	runtime         rhizaRuntime
+	ready           func(context.Context) error
+	recoverSQL      func(context.Context, network.RequestStatusRequest) (managedsql.RecoveryResult, error)
+	managedSQLInit  sync.Once
+	managedSQLGate  chan struct{}
+	pendingSQL      string
+	pendingMismatch bool
+}
+
+type rhizaRuntime interface {
+	Execute(context.Context, rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error)
+	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
+	Migrate(context.Context, []rhiza.Migration) error
 }
 
 func Open(ctx context.Context, options Options) (*Store, error) {
@@ -214,7 +230,8 @@ func (s *Store) Close() error {
 	return errors.Join(optimizeErr, s.db.Close())
 }
 
-func (s *Store) Kind() string { return s.kind }
+func (s *Store) Kind() string              { return s.kind }
+func (s *Store) ExperimentalManaged() bool { return s.recoverSQL != nil }
 func (s *Store) ClusterID() string {
 	if s.cluster != "" {
 		return s.cluster
@@ -222,7 +239,14 @@ func (s *Store) ClusterID() string {
 	return "sqlite-local"
 }
 
-func (s *Store) Ready() bool { return s.rhiza == nil || s.rhiza.Ready() }
+func (s *Store) Ready() bool {
+	if s.ready == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return s.ready(ctx) == nil
+}
 
 func (s *Store) Optimize(ctx context.Context) error {
 	if s.kind == "rhiza" {
@@ -245,7 +269,7 @@ func (s *Store) Health(ctx context.Context) error {
 	if foreignKeys != 1 {
 		return errors.New("sqlite foreign_keys is disabled")
 	}
-	if s.rhiza != nil {
+	if s.runtime != nil {
 		return nil
 	}
 	return s.db.PingContext(ctx)

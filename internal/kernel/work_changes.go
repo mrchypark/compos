@@ -301,7 +301,7 @@ func (e *Executor) submitWorkChangesRhiza(ctx context.Context, principal string,
 	}
 	for i, child := range children {
 		var childPayload map[string]any
-		if err := json.Unmarshal(child.Payload, &childPayload); err != nil {
+		if err := decodeJSON(child.Payload, &childPayload); err != nil {
 			return Receipt{}, workChangeError(err, childChanges[i].Index, childChanges[i], "payload")
 		}
 		switch child.CommandType {

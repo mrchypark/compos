@@ -77,7 +77,7 @@ func TestRhizaBootstrapPublishesIdentityOnlyWithCompleteSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cluster.Close()
-	s := &Store{kind: "rhiza", rhiza: cluster}
+	s := &Store{kind: "rhiza", rhiza: cluster, runtime: cluster}
 	migrations, err := rhizaSchemaMigrations()
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestRhizaBootstrapStillRejectsMetadataWithoutIdentity(t *testing.T) {
 	if err := cluster.Migrate(ctx, []rhiza.Migration{{Version: 1, Name: "legacy-partial", Statements: []rhiza.SQLStatement{{SQL: statements[0]}}}}); err != nil {
 		t.Fatal(err)
 	}
-	s := &Store{kind: "rhiza", rhiza: cluster}
+	s := &Store{kind: "rhiza", rhiza: cluster, runtime: cluster}
 	if err := s.initializeRhiza(ctx); err == nil || !strings.Contains(err.Error(), "refusing legacy or partially initialized") {
 		t.Fatalf("expected partial schema rejection, got %v", err)
 	}

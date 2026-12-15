@@ -71,6 +71,9 @@ func validateExecution(principal string, c Command) error {
 	if err := ValidateCommand(c); err != nil {
 		return err
 	}
+	if _, err := intentDigestV2(c.Payload); err != nil {
+		return reject("validation_failed", "payload must be unambiguous JSON")
+	}
 	if principal == "" {
 		return reject("unauthenticated", "authenticated principal is required")
 	}
@@ -85,9 +88,12 @@ func (e *Executor) execute(ctx context.Context, principal string, actor Actor, c
 		return e.executeRhiza(ctx, principal, actor, c)
 	}
 	now := e.now().UTC()
-	payloadHash := digestJSON(c.Payload)
+	payloadHash, err := intentDigestV2(c.Payload)
+	if err != nil {
+		return Receipt{}, err
+	}
 	var receipt Receipt
-	err := e.transact(ctx, c.CommandID, func(tx store.Tx) error {
+	err = e.transact(ctx, c.CommandID, func(tx store.Tx) error {
 		if duplicate, found, err := duplicateReceipt(ctx, tx, principal, c, payloadHash); err != nil || found {
 			receipt = duplicate
 			return err
@@ -104,7 +110,7 @@ func (e *Executor) execute(ctx context.Context, principal string, actor Actor, c
 		}
 		if c.CommandType == "work.submit" {
 			var payload map[string]any
-			if err := json.Unmarshal(c.Payload, &payload); err != nil {
+			if err := decodeJSON(c.Payload, &payload); err != nil {
 				return err
 			}
 			if _, present := payload["changes"]; present {
@@ -136,6 +142,9 @@ func duplicateReceipt(ctx context.Context, tx store.Tx, principal string, c Comm
 	}
 	if err != nil {
 		return Receipt{}, false, err
+	}
+	if !strings.HasPrefix(storedHash, "sha256:v2:") {
+		return Receipt{}, true, errors.New("legacy command intent is unresolved")
 	}
 	if commandID != c.CommandID || commandType != c.CommandType || storedHash != payloadHash || target != canonical(c.Target) || preconditions != canonical(c.Preconditions) || causation != canonical(c.Causation) || requested != canonical(c.RequestedActor) {
 		return Receipt{}, true, reject("idempotency_conflict", "idempotency key was already used for a different command")
@@ -196,7 +205,7 @@ func checkRequiredPreconditions(c Command) error {
 
 func (e *Executor) apply(ctx context.Context, tx store.Tx, principal string, c Command, now time.Time) (effect, error) {
 	var p map[string]any
-	if err := json.Unmarshal(c.Payload, &p); err != nil {
+	if err := decodeJSON(c.Payload, &p); err != nil {
 		return effect{}, err
 	}
 	switch c.CommandType {
@@ -294,7 +303,7 @@ func evolveObjectType(ctx context.Context, tx store.Tx, principal string, c Comm
 		return effect{}, reject("precondition_failed", "object type does not exist")
 	}
 	var previous map[string]any
-	_ = json.Unmarshal([]byte(previousFieldJSON), &previous)
+	_ = decodeJSON([]byte(previousFieldJSON), &previous)
 	if requested, exists := field["state_machine"]; exists {
 		if !equalJSON(requested, previous["state_machine"]) {
 			return effect{}, reject("validation_failed", "field_schema.state_machine is inherited and cannot be changed")
@@ -323,7 +332,7 @@ func createObject(ctx context.Context, tx store.Tx, principal string, c Command,
 		return effect{}, reject("schema_mismatch", "object_type_key does not exist")
 	}
 	var schema map[string]any
-	_ = json.Unmarshal([]byte(schemaJSON), &schema)
+	_ = decodeJSON([]byte(schemaJSON), &schema)
 	values, _ := p["values"].(map[string]any)
 	if values == nil {
 		values = map[string]any{}
@@ -406,8 +415,8 @@ func updateObject(ctx context.Context, tx store.Tx, principal string, c Command,
 		return effect{}, reject("precondition_failed", "object does not exist")
 	}
 	var schema, old map[string]any
-	_ = json.Unmarshal([]byte(schemaJSON), &schema)
-	_ = json.Unmarshal([]byte(oldJSON), &old)
+	_ = decodeJSON([]byte(schemaJSON), &schema)
+	_ = decodeJSON([]byte(oldJSON), &old)
 	values := old
 	valuesReplaced := false
 	if incoming, ok := p["values"].(map[string]any); ok {
@@ -462,7 +471,7 @@ func moveObject(ctx context.Context, tx store.Tx, principal string, c Command, p
 		return effect{}, reject("validation_failed", "to_state is required")
 	}
 	var schema map[string]any
-	_ = json.Unmarshal([]byte(schemaJSON), &schema)
+	_ = decodeJSON([]byte(schemaJSON), &schema)
 	machine, ok := schema["state_machine"].(map[string]any)
 	if !ok {
 		return effect{}, reject("validation_failed", "object type has no state machine")
@@ -641,7 +650,7 @@ func resolveRelationPath(ctx context.Context, tx store.Tx, workspace string, rel
 		return nil, reject("validation_failed", "relation generation target does not exist")
 	}
 	var values map[string]any
-	if json.Unmarshal([]byte(payload), &values) != nil {
+	if decodeJSON([]byte(payload), &values) != nil {
 		return nil, reject("schema_mismatch", "relation generation target payload is invalid")
 	}
 	value, exists := values[parts[len(parts)-1]]
@@ -649,7 +658,7 @@ func resolveRelationPath(ctx context.Context, tx store.Tx, workspace string, rel
 		return nil, reject("validation_failed", "relation generation field is missing")
 	}
 	switch value.(type) {
-	case string, float64, bool:
+	case string, float64, json.Number, bool:
 		return value, nil
 	}
 	return nil, reject("schema_mismatch", "relation generation field must be scalar")
@@ -904,6 +913,13 @@ func replaceFieldIndex(ctx context.Context, tx store.Tx, workspace, typeID, obje
 		case float64:
 			kind = "number"
 			number = v
+		case json.Number:
+			kind = "number"
+			parsed, err := v.Float64()
+			if err != nil {
+				continue
+			}
+			number = parsed
 		case bool:
 			kind = "boolean"
 			if v {

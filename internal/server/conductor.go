@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mrchypark/compos/internal/jsonvalue"
 	"github.com/mrchypark/compos/internal/kernel"
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
@@ -87,7 +88,16 @@ func (s *Server) appendConductorCallback(w http.ResponseWriter, r *http.Request)
 		problem(w, http.StatusBadRequest, "validation_failed", "request", false, "result must be valid JSON")
 		return
 	}
-	hash := sha([]byte(payload))
+	var intent any
+	if err := decodeNumberJSON([]byte(payload), &intent); err != nil {
+		dbError(w, err)
+		return
+	}
+	hash, err := jsonvalue.DigestV2(intent)
+	if err != nil {
+		dbError(w, err)
+		return
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	id := "ain_" + uuid.NewString()
 	created := false
@@ -98,7 +108,9 @@ func (s *Server) appendConductorCallback(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			var existingID, existingHash, existingAt string
 			lookupErr := s.store.ReadRow(r.Context(), store.ReadLinearizable, `SELECT id,payload_hash,received_at FROM adapter_inbound_events WHERE workspace_id=? AND adapter_id='conductor' AND inbound_event_id=?`, callback.WorkspaceID, callback.CallbackID).Scan(&existingID, &existingHash, &existingAt)
-			if lookupErr == nil && existingHash == hash {
+			if lookupErr == nil && !strings.HasPrefix(existingHash, "sha256:v2:") {
+				err = errors.New("legacy callback intent is unresolved")
+			} else if lookupErr == nil && existingHash == hash {
 				id, now, err = existingID, existingAt, nil
 			} else if lookupErr == nil {
 				err = errors.New("adapter event idempotency conflict")
@@ -113,6 +125,15 @@ func (s *Server) appendConductorCallback(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		dbError(w, err)
+		return
+	}
+	if !created {
+		status, err := s.resolveConductorCallback(r.Context(), callback, streamID, principalID, requestKind)
+		if err != nil {
+			commandError(w, err)
+			return
+		}
+		write(w, http.StatusOK, map[string]any{"data": map[string]any{"id": id, "workspace_id": callback.WorkspaceID, "adapter_id": "conductor", "inbound_event_id": callback.CallbackID, "stream_id": streamID, "status": status, "received_at": now}})
 		return
 	}
 	if !s.reduceConductorCallback(w, r, callback, streamID, principalID, requestKind) {
@@ -172,7 +193,7 @@ func (s *Server) reduceConductorCallback(w http.ResponseWriter, r *http.Request,
 		}
 		var commandErr *kernel.CommandError
 		if errors.As(err, &commandErr) {
-			if !commandErr.Retryable {
+			if definitiveCommandRejection(commandErr) {
 				_ = s.rejectConductorCallback(r.Context(), callback)
 			}
 			commandError(w, err)
@@ -207,21 +228,41 @@ func (s *Server) reduceConductorCallbackCore(ctx context.Context, callback condu
 	if workTerminal != 0 {
 		return "", &kernel.CommandError{Outcome: "precondition_failed", Message: "work stream is already terminal"}
 	}
-	output := map[string]any{}
-	runtimeStatus := callback.RuntimeStatus
-	errorClass, errorDetail := stringValue(callback.ErrorClass), stringValue(callback.ErrorDetail)
-	if len(callback.Result) != 0 && string(callback.Result) != "null" {
-		if err := json.Unmarshal(callback.Result, &output); err != nil {
-			runtimeStatus, errorClass, errorDetail = "failed", "output_contract_mismatch", "Conductor result must be a JSON object"
-		}
-	} else if runtimeStatus == "succeeded" {
-		runtimeStatus, errorClass, errorDetail = "failed", "output_contract_mismatch", "Conductor result must be a JSON object"
-	}
+	command, output, runtimeStatus, errorClass, errorDetail := conductorResultCommand(callback, streamID, requestKind)
 	if converged, err := s.convergeTerminalCallback(ctx, callback, requestKind, output, runtimeStatus, errorClass, errorDetail); err != nil || converged {
 		if err != nil {
 			return "", err
 		}
 		return "reduced", nil
+	}
+	execute := s.kernel.Execute
+	if s.conductorExecute != nil {
+		execute = s.conductorExecute
+	}
+	_, err := execute(ctx, principalID, command)
+	if err != nil {
+		var commandErr *kernel.CommandError
+		if errors.As(err, &commandErr) && commandErr.Outcome == "commit_unknown" {
+			status, _, lookupErr := kernel.ResolveCommittedCommand(ctx, s.store, principalID, command)
+			if lookupErr == nil && status == "committed" {
+				return "reduced", nil
+			}
+		}
+		return "", err
+	}
+	return "reduced", nil
+}
+
+func conductorResultCommand(callback conductorCallback, streamID, requestKind string) (kernel.Command, map[string]any, string, string, string) {
+	output := map[string]any{}
+	runtimeStatus := callback.RuntimeStatus
+	errorClass, errorDetail := stringValue(callback.ErrorClass), stringValue(callback.ErrorDetail)
+	if len(callback.Result) != 0 && string(callback.Result) != "null" {
+		if err := decodeNumberJSON(callback.Result, &output); err != nil {
+			runtimeStatus, errorClass, errorDetail = "failed", "output_contract_mismatch", "Conductor result must be a JSON object"
+		}
+	} else if runtimeStatus == "succeeded" {
+		runtimeStatus, errorClass, errorDetail = "failed", "output_contract_mismatch", "Conductor result must be a JSON object"
 	}
 	payload := map[string]any{
 		"invocation_id": callback.ExecutionRequestID, "callback_id": callback.CallbackID,
@@ -240,17 +281,44 @@ func (s *Server) reduceConductorCallbackCore(ctx context.Context, callback condu
 	if requestKind == "agent.requested" {
 		commandType = "agent.record_result"
 	}
-	_, err := s.kernel.Execute(ctx, principalID, kernel.Command{
+	command := kernel.Command{
 		CommandID: "cmd_conductor_" + digest, IdempotencyKey: "conductor:" + callback.CallbackID,
 		WorkspaceID: callback.WorkspaceID, CommandType: commandType,
 		Target:        kernel.Target{AggregateType: "work_stream", AggregateID: &streamID},
 		Preconditions: []kernel.Precondition{}, Payload: json.RawMessage(canonical(payload)),
 		Causation: kernel.Causation{Source: "adapter_reducer", EventID: &eventID},
-	})
-	if err != nil {
+	}
+	return command, output, runtimeStatus, errorClass, errorDetail
+}
+
+// Existing appended callbacks may have been submitted before a process died.
+// Resolve them by ledger only; absence is not permission to submit again.
+func (s *Server) resolveConductorCallback(ctx context.Context, callback conductorCallback, streamID, principalID, requestKind string) (string, error) {
+	var state string
+	if err := s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT status FROM adapter_inbound_events WHERE workspace_id=? AND adapter_id='conductor' AND inbound_event_id=?`, callback.WorkspaceID, callback.CallbackID).Scan(&state); err != nil {
 		return "", err
 	}
-	return "reduced", nil
+	if state == "reduced" {
+		return state, nil
+	}
+	command, _, _, _, _ := conductorResultCommand(callback, streamID, requestKind)
+	status, _, err := kernel.ResolveCommittedCommand(ctx, s.store, principalID, command)
+	if err == nil && status == "committed" {
+		return "reduced", nil
+	}
+	return "", &kernel.CommandError{Outcome: "commit_unknown", Message: "Callback outcome unresolved; do not resubmit", Retryable: false}
+}
+
+func definitiveCommandRejection(err *kernel.CommandError) bool {
+	if err == nil || err.Retryable || err.RecoveryRequired {
+		return false
+	}
+	switch err.Outcome {
+	case "validation_failed", "schema_mismatch", "forbidden", "precondition_failed", "idempotency_conflict", "unsupported_storage", "automation_recursion_limit":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) convergeTerminalCallback(ctx context.Context, callback conductorCallback, requestKind string, output map[string]any, runtimeStatus, errorClass, errorDetail string) (bool, error) {
@@ -267,13 +335,14 @@ func (s *Server) convergeTerminalCallback(ctx context.Context, callback conducto
 		return false, err
 	}
 	var terminal map[string]any
-	if err := json.Unmarshal([]byte(raw), &terminal); err != nil {
+	if err := decodeNumberJSON([]byte(raw), &terminal); err != nil {
 		return false, err
 	}
 	digest := callbackResultDigest(runtimeStatus, output, errorClass, errorDetail)
-	same := stringValueAny(terminal["result_digest"]) == digest
-	if stringValueAny(terminal["result_digest"]) == "" {
-		same = terminal["runtime_status"] == runtimeStatus && canonical(terminal["output"]) == canonical(output) && stringValueAny(terminal["error_class"]) == errorClass && stringValueAny(terminal["error_detail"]) == errorDetail
+	storedDigest := stringValueAny(terminal["result_digest"])
+	same, err := compareCallbackDigest(storedDigest, digest)
+	if err != nil {
+		return false, err
 	}
 	if !same {
 		return false, errConductorTerminalConflict
@@ -282,8 +351,16 @@ func (s *Server) convergeTerminalCallback(ctx context.Context, callback conducto
 	return err == nil, err
 }
 
+func compareCallbackDigest(stored, current string) (bool, error) {
+	if !strings.HasPrefix(stored, "sha256:v2:") {
+		return false, errors.New("legacy callback result is unresolved")
+	}
+	return stored == current, nil
+}
+
 func callbackResultDigest(runtimeStatus string, output map[string]any, errorClass, errorDetail string) string {
-	return sha([]byte(canonical(map[string]any{"runtime_status": runtimeStatus, "output": output, "error_class": errorClass, "error_detail": errorDetail})))
+	digest, _ := jsonvalue.DigestV2(map[string]any{"runtime_status": runtimeStatus, "output": output, "error_class": errorClass, "error_detail": errorDetail})
+	return digest
 }
 
 func (s *Server) rejectConductorCallback(ctx context.Context, callback conductorCallback) error {
@@ -362,8 +439,9 @@ func (s *Server) runConductorDispatcher(ctx context.Context) {
 	defer close(s.conductorDone)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	var cursor conductorCursor
 	for {
-		if err := s.reducePendingConductorCallbacks(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		if err := s.reducePendingConductorCallbacks(ctx, &cursor); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("conductor callback reduction failed: %v", err)
 		}
 		if err := s.dispatchConductorOutbox(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -379,52 +457,68 @@ func (s *Server) runConductorDispatcher(ctx context.Context) {
 	}
 }
 
-func (s *Server) reducePendingConductorCallbacks(ctx context.Context) error {
-	rows, err := s.store.ReadRows(ctx, store.ReadLinearizable, `SELECT payload_json FROM adapter_inbound_events WHERE adapter_id='conductor' AND status='appended' ORDER BY received_at LIMIT 100`)
+// Keep the cursor local to the dispatcher. It is a scheduling hint, never
+// evidence of completion. Restarting the process just restarts the scan.
+type conductorCursor struct{ received, id string }
+
+func (s *Server) reducePendingConductorCallbacks(ctx context.Context, cursor *conductorCursor) error {
+	const batch = 100
+	rows, err := s.store.ReadRows(ctx, store.ReadLinearizable, `SELECT received_at,id,payload_json FROM adapter_inbound_events
+ WHERE adapter_id='conductor' AND status='appended' AND (received_at,id) > (?,?)
+ ORDER BY received_at,id LIMIT ?`, cursor.received, cursor.id, batch)
 	if err != nil {
 		return err
 	}
-	var callbacks []conductorCallback
+	var next conductorCursor
+	var payloads []string
 	for rows.Next() {
 		var payload string
-		if err := rows.Scan(&payload); err != nil {
+		if err := rows.Scan(&next.received, &next.id, &payload); err != nil {
 			rows.Close()
 			return err
 		}
-		var callback conductorCallback
-		if err := json.Unmarshal([]byte(payload), &callback); err != nil {
-			rows.Close()
-			return err
-		}
-		callbacks = append(callbacks, callback)
+		payloads = append(payloads, payload)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	for _, callback := range callbacks {
-		streamID, principalID, requestKind, err := s.conductorInvocation(ctx, callback)
-		if errors.Is(err, sql.ErrNoRows) {
-			if err := s.rejectConductorCallback(ctx, callback); err != nil {
-				return err
-			}
-			continue
-		}
-		if err != nil {
+	var first error
+	failed := 0
+	for _, payload := range payloads {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := s.reduceConductorCallbackCore(ctx, callback, streamID, principalID, requestKind); err != nil {
-			var commandErr *kernel.CommandError
-			if errors.As(err, &commandErr) && !commandErr.Retryable {
-				if err := s.rejectConductorCallback(ctx, callback); err != nil {
-					return err
-				}
-				continue
+		if err := s.checkPendingConductorCallback(ctx, payload); err != nil {
+			failed++
+			if first == nil {
+				first = err
 			}
-			return err
 		}
-		s.wakeWorkflow()
+	}
+	*cursor = next
+	if len(payloads) < batch {
+		*cursor = conductorCursor{}
+	}
+	if first != nil {
+		return fmt.Errorf("%d unresolved callbacks: %w", failed, first)
 	}
 	return nil
+}
+
+func (s *Server) checkPendingConductorCallback(ctx context.Context, payload string) error {
+	var callback conductorCallback
+	if err := json.Unmarshal([]byte(payload), &callback); err != nil {
+		return err
+	}
+	streamID, principalID, requestKind, err := s.conductorInvocation(ctx, callback)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &kernel.CommandError{Outcome: "commit_unknown", Message: "Callback invocation unresolved; do not resubmit", Retryable: false}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.resolveConductorCallback(ctx, callback, streamID, principalID, requestKind)
+	return err
 }
 
 type conductorOutboxEvent struct {

@@ -3,7 +3,6 @@ package kernel
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -57,7 +56,7 @@ func (e *Executor) workTaskRhiza(ctx context.Context, workspace, stream string, 
 	one := int64(1)
 	*statements = append(*statements, rhiza.SQLStatement{SQL: `SELECT 1 FROM journal_records WHERE workspace_id=? AND id=? AND stream_id=? AND stream_sequence=? AND kind='work.opened' AND spec_revision_id=? AND payload_json=?`, Args: []any{workspace, id, stream, sequence, taskID, payload}, WantRows: true, ExpectedReturnedRows: &one})
 	var opened map[string]any
-	if err := json.Unmarshal([]byte(payload), &opened); err != nil {
+	if err := decodeJSON([]byte(payload), &opened); err != nil {
 		return "", nil, err
 	}
 	contextValue, _ := opened["context"].(map[string]any)

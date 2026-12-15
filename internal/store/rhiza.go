@@ -7,11 +7,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/managedruntime"
+	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/network"
 )
 
 // OpenRhiza starts an embedded Rhiza SQL node. No public database listener is opened.
@@ -20,10 +24,39 @@ func OpenRhiza(ctx context.Context, config rhiza.Config) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open embedded rhiza: %w", err)
 	}
-	s := &Store{path: config.DataDir, kind: "rhiza", cluster: config.ClusterID, rhiza: cluster}
+	s := &Store{path: config.DataDir, kind: "rhiza", cluster: config.ClusterID, rhiza: cluster, runtime: cluster,
+		ready: func(context.Context) error {
+			if !cluster.Ready() {
+				return errors.New("rhiza not ready")
+			}
+			return nil
+		}}
 	s.close = cluster.Close
+	return s.initializeDirectRhiza(ctx, config)
+}
+
+// OpenDirectRhizaApp opens the SDK's direct environment or PVC configuration.
+// Keep the environment and mounted configuration stable throughout startup.
+func OpenDirectRhizaApp(ctx context.Context) (*Store, error) {
+	config, err := managedruntime.AppConfigFromEnvironment()
+	if err != nil {
+		return nil, fmt.Errorf("direct Rhiza configuration: %w", err)
+	}
+	if config == nil {
+		return nil, errors.New("direct Rhiza requires RHIZA_APP_MODE=direct")
+	}
+	app, err := managedruntime.OpenAppFromEnvironment(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("open direct Rhiza app: %w", err)
+	}
+	s := &Store{path: config.DataDir, kind: "rhiza", cluster: config.ClusterID,
+		runtime: app, ready: app.Ready, close: app.Close}
+	return s.initializeDirectRhiza(ctx, *config)
+}
+
+func (s *Store) initializeDirectRhiza(ctx context.Context, config rhiza.Config) (*Store, error) {
 	for {
-		err = s.initializeRhiza(ctx)
+		err := s.initializeRhiza(ctx)
 		if err == nil {
 			break
 		}
@@ -31,15 +64,62 @@ func OpenRhiza(ctx context.Context, config rhiza.Config) (*Store, error) {
 			!errors.Is(err, rhiza.ErrQuorumUnavailable) &&
 			!errors.Is(err, rhiza.ErrDurabilityUnavailable) &&
 			!errors.Is(err, rhiza.ErrCommitUnknown)) {
-			s.Close()
-			return nil, err
+			return nil, errors.Join(err, s.Close())
 		}
 		select {
 		case <-ctx.Done():
-			s.Close()
-			return nil, errors.Join(err, ctx.Err())
+			return nil, errors.Join(err, ctx.Err(), s.Close())
 		case <-time.After(20 * time.Millisecond):
 		}
+	}
+	return s, nil
+}
+
+// OpenManagedRhiza is available only for explicitly unsafe isolated tests.
+func OpenManagedRhiza(ctx context.Context) (*Store, error) {
+	if os.Getenv("COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA") != "true" {
+		return nil, ErrManagedDurabilityUnverified
+	}
+	return openManagedRhizaUnverified(ctx)
+}
+
+// ErrManagedDurabilityUnverified identifies the managed-mode startup gate.
+var ErrManagedDurabilityUnverified = errors.New("managed Rhiza disabled: cross-process mutation recovery is not established")
+
+// openManagedRhizaUnverified is unsafe across Pod/process loss and is only
+// reachable through the explicit experimental gate above.
+func openManagedRhizaUnverified(ctx context.Context) (*Store, error) {
+	config, err := managedruntime.AppConfigFromEnvironment()
+	if err != nil {
+		return nil, fmt.Errorf("managed Rhiza configuration: %w", err)
+	}
+	if config != nil {
+		return nil, errors.New("managed Rhiza cannot use direct configuration")
+	}
+	app, err := managedruntime.OpenAppFromEnvironment(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("open managed rhiza: %w", err)
+	}
+	return initializeManagedApp(ctx, app)
+}
+
+func initializeManagedApp(ctx context.Context, app managedruntime.App) (*Store, error) {
+	recovery, ok := app.(interface {
+		RecoverRequest(context.Context, network.RequestStatusRequest) (managedsql.RecoveryResult, error)
+	})
+	if !ok {
+		return nil, errors.Join(errors.New("managed Rhiza app lacks RecoverRequest"), app.Close())
+	}
+	s := &Store{kind: "rhiza", cluster: "operator-managed", runtime: app, ready: app.Ready, close: app.Close, recoverSQL: recovery.RecoverRequest}
+	plan, err := rhizaSchemaMigrations()
+	if err == nil {
+		err = app.Migrate(ctx, plan)
+	}
+	if err == nil {
+		err = s.initializeRhiza(ctx)
+	}
+	if err != nil {
+		return nil, errors.Join(err, app.Close())
 	}
 	return s, nil
 }
@@ -52,7 +132,7 @@ func (s *Store) initializeRhiza(ctx context.Context) error {
 		if splitErr != nil {
 			return fmt.Errorf("split Rhiza schema: %w", splitErr)
 		}
-		if err := s.rhiza.Migrate(ctx, migrations); err != nil {
+		if err := s.runtime.Migrate(ctx, migrations); err != nil {
 			return fmt.Errorf("initialize Rhiza schema: %w", err)
 		}
 		err = s.ReadRow(ctx, ReadLinearizable, `SELECT identity FROM schema_metadata WHERE id = 1`).Scan(&identity)

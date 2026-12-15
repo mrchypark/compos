@@ -1,0 +1,42 @@
+# EXPERIMENTAL, UNSAFE: isolated tests only; not production or existing data.
+# Replace namespace, image and profile Secret. This template fails closed until
+# the explicitly unsafe test-only opt-in below is deliberately uncommented.
+apiVersion: rhiza.mrchypark.dev/v1alpha2
+kind: RhizaCluster
+metadata:
+  name: compos
+  namespace: replace-me
+spec:
+  logicalID: compos
+  genesisIntent: Create
+  applicationProtocol: rhiza-managed-request-append-only/v1
+  # Create the private Secret from runtime.example.json (async archive).
+  runtimeProfileRef:
+    name: compos-runtime
+    key: runtime.json
+  # Compos managed profile: three voters only. One Pod requires direct mode.
+  replicas: 3
+  automaticRecovery: "OFF"
+  deletionPolicy: Orphan
+  workload:
+    podTemplate:
+      spec:
+        containers:
+          - name: compos
+            image: example.invalid/compos:replace-me
+            # Operator injects RHIZA_CLUSTER_UID; isolated experiments only:
+            # env:
+              # - name: COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA
+              #   value: "true"
+            ports:
+              - name: http
+                containerPort: 7878
+                protocol: TCP
+              - name: peer-quic
+                containerPort: 9000
+                protocol: UDP
+            readinessProbe:
+              timeoutSeconds: 6
+              httpGet:
+                path: /readyz
+                port: 7878

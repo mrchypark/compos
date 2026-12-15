@@ -20,15 +20,13 @@ one atomic `Statements` command, and commits only through the quorum. Runtime
 support writes such as workspace provisioning, callback ingress, and outbox
 status use the same replicated statement boundary.
 
-`COMPOS_RHIZA_DATA_DIR` enables this mode. Cluster identity, node identity,
-private peer address, fixed members, and S3-compatible shared object-store
-settings use the `COMPOS_RHIZA_*` environment variables defined by
-`cmd/server`. `COMPOS_RHIZA_MEMBERS` is the JSON encoding of `[]rhiza.Member`
-without peer secrets. `COMPOS_RHIZA_PEER_TOKENS` supplies private tokens keyed
-by node ID; Compos derives each member public key with `rhiza.PeerPublicKey`.
+Direct mode uses `RHIZA_APP_MODE=direct`, `RHIZA_DATA_DIR` and the official
+`RHIZA_*` settings, including `RHIZA_CLUSTER_MEMBERS` for fixed membership.
+In managed mode the operator supplies `RHIZA_CLUSTER_UID` for automatic
+detection. Compos still requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
 Multi-node clusters require shared object storage and peer tokens.
 
-Rhiza v0.27.3 materializes SQL, Graph, and KV together in one embedded runtime.
+Rhiza v0.37.0 materializes SQL, Graph, and KV together in one embedded runtime.
 Compos does not start a second Rhiza process or select a build profile. The
 Knowledge reconciler and Concept graph APIs described in the original design
 were subsequently removed when Knowledge ownership moved externally. Existing
@@ -37,15 +35,31 @@ graph data is retained; Compos starts no dedicated graph projection worker.
 Direct SQLite backup is disabled in Rhiza mode. Rhiza checkpoints and the
 shared object store own recovery. The S3-backed integration gate starts three
 embedded nodes, stops one, and requires the remaining quorum to commit.
-Rhiza v0.27.3 includes object-storage checkpoints, certified QLog compaction,
+Rhiza v0.37.0 includes object-storage checkpoints, certified QLog compaction,
 archive/checkpoint garbage collection, and anti-entropy. It does not recreate a
 registered voter's missing local identity. The S3-backed gate also races two quorum writers on one unique key,
 stops a voter, commits with the remaining quorum, then verifies that a new empty
 directory is rejected after remote voter registration. It restarts the original
 data directory, requires catch-up, and performs a write. Rhiza deliberately does
 not recover a registered voter's missing local identity from object storage, so
-this is not a PVC-free Pod-replacement/recovery design. Single-node remote
-recovery durability does not establish HA. Multi-node failover and
+this is not a PVC-free Pod-replacement/recovery design. The same restriction
+applies to a non-Local single voter: retain its original root. Never bootstrap
+it on a blank disk or convert it to Local.
+
+New direct environment deployments use `RHIZA_APP_MODE=direct` and
+`RHIZA_OBJSTORE_DURABILITY=async` by default without a PVC config. The managed
+example explicitly selects async in its runtime profile. An async ACK does
+not establish archive persistence. Local DR restores only published data;
+acknowledged writes may be lost. Drain writes and verify clean shutdown
+before planned handoff. This is not HA. A new
+store must use `RHIZA_LOCAL=true` (`rhiza.Config.Local=true`) with
+`RHIZA_OBJSTORE_DURABILITY=async` and independent archive storage
+from its first open, without listeners, membership or enrollment. Enforce one
+writer externally. Stop the prior writer and drain all operations before
+opening a replacement. Only when the entire data root is absent (not merely
+empty), call `rhiza.Open` with the original configuration and archive binding.
+
+Multi-node failover and
 upgrade must pass their integration gates before they are called supported
 production operations. Legacy Compos schema migration, recovery certificate
 signing/key rotation, and peer mTLS remain outside the contract.

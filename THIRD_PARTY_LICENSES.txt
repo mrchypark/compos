@@ -2475,58 +2475,6 @@ github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapp
 ================================================================
 github.com/aws/aws-sdk-go-v2 v1.30.4 (server)
 
---- .github/workflows/license-check.yml ---
-
-name: License Scan
-
-on: [pull_request]
-
-jobs:
-  licensescan:
-    name: License Scan
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: [3.9]
-
-    steps:
-      - name: Checkout target
-        uses: actions/checkout@v2
-        with:
-          path: sdkbase
-          ref: ${{ github.base_ref }}
-      - name: Checkout this ref
-        uses: actions/checkout@v2
-        with:
-          path: new-ref
-          fetch-depth: 0
-      - name: Get Diff
-        run: git --git-dir ./new-ref/.git diff --name-only --diff-filter=ACMRT ${{ github.event.pull_request.base.sha }} ${{ github.sha }} > refDiffFiles.txt
-      - name: Get Target Files
-        run: git --git-dir ./sdkbase/.git ls-files | grep -xf refDiffFiles.txt - > targetFiles.txt
-      - name: Checkout scancode
-        uses: actions/checkout@v2
-        with:
-          repository: nexB/scancode-toolkit
-          path: scancode-toolkit
-          fetch-depth: 1
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v2
-        with:
-          python-version: ${{ matrix.python-version }}
-      # ScanCode
-      - name: Self-configure scancode
-        working-directory: ./scancode-toolkit
-        run: ./scancode --help
-      - name: Run Scan code on target
-        run: cat targetFiles.txt | while read filename; do echo ./sdkbase/$filename; done | xargs ./scancode-toolkit/scancode -l -n 30 --json-pp - | grep short_name | sort | uniq >> old-licenses.txt
-      - name: Run Scan code on pr ref
-        run: cat refDiffFiles.txt | while read filename; do echo ./new-ref/$filename; done | xargs ./scancode-toolkit/scancode -l -n 30 --json-pp - | grep short_name | sort | uniq >> new-licenses.txt
-      # compare
-      - name: License test
-        run: if ! cmp old-licenses.txt new-licenses.txt; then echo "Licenses differ! Failing."; exit -1; else echo "Licenses are the same. Success."; exit 0; fi
-
-
 --- LICENSE.txt ---
 
 
@@ -8382,7 +8330,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================
-github.com/klauspost/compress v1.19.0 (server)
+github.com/klauspost/compress v1.20.2 (server)
 
 --- LICENSE ---
 
@@ -8990,6 +8938,43 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+--- s2/cmd/internal/filepathx/LICENSE ---
+
+Copyright 2016 The filepathx Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+--- s2/cmd/internal/readahead/LICENSE ---
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Klaus Post
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 
 
 --- snappy/LICENSE ---
@@ -10198,7 +10183,7 @@ of Apache License Version 2.0
 
 
 ================================================================
-github.com/mrchypark/latticedb-go v0.13.0 (server)
+github.com/mrchypark/latticedb-go v0.17.0 (server)
 
 --- LICENSE ---
 
@@ -10227,7 +10212,7 @@ SOFTWARE.
 
 
 ================================================================
-github.com/ncruces/go-sqlite3 v0.35.3 (server)
+github.com/ncruces/go-sqlite3 v0.39.0 (server)
 
 --- LICENSE ---
 
@@ -10255,7 +10240,7 @@ SOFTWARE.
 
 
 ================================================================
-github.com/ncruces/go-sqlite3-wasm/v3 v3.2.35304 (server)
+github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 (server)
 
 --- LICENSE ---
 
@@ -11326,7 +11311,7 @@ SoundCloud Ltd. (http://soundcloud.com/).
 
 
 ================================================================
-github.com/quic-go/quic-go v0.61.0 (server)
+github.com/quic-go/quic-go v0.66.0 (server)
 
 --- LICENSE ---
 
@@ -14156,7 +14141,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================
-golang.org/x/crypto v0.57.0 (server)
+golang.org/x/crypto v0.60.0 (server)
 
 --- LICENSE ---
 
@@ -14216,7 +14201,7 @@ shall terminate as of the date such litigation is filed.
 
 
 ================================================================
-golang.org/x/net v0.60.0 (server)
+golang.org/x/net v0.64.0 (server)
 
 --- LICENSE ---
 
@@ -14310,7 +14295,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================
-golang.org/x/sync v0.23.0 (server)
+golang.org/x/sync v0.25.0 (server)
 
 --- LICENSE ---
 
@@ -14370,7 +14355,7 @@ shall terminate as of the date such litigation is filed.
 
 
 ================================================================
-golang.org/x/sys v0.48.0 (server)
+golang.org/x/sys v0.51.0 (server)
 
 --- LICENSE ---
 
@@ -14430,7 +14415,7 @@ shall terminate as of the date such litigation is filed.
 
 
 ================================================================
-golang.org/x/text v0.42.0 (server)
+golang.org/x/text v0.44.0 (server)
 
 --- LICENSE ---
 
@@ -15858,7 +15843,7 @@ SOFTWARE.
 
 
 ================================================================
-Go 1.27.4 LICENSE
+Go 1.27.5 LICENSE
 
 Copyright 2009 The Go Authors.
 
@@ -15890,7 +15875,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================
-Go 1.27.4 PATENTS
+Go 1.27.5 PATENTS
 
 Additional IP Rights Grant (Patents)
 

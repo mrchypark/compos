@@ -2,7 +2,6 @@ package kernel
 
 import (
 	"context"
-	"encoding/json"
 	"sort"
 	"strings"
 
@@ -97,7 +96,7 @@ func validateDataBindingReferences(read func(string, ...any) store.Row, workspac
 			return nil, err
 		}
 		var schema map[string]any
-		if err := json.Unmarshal([]byte(schemaJSON), &schema); err != nil {
+		if err := decodeJSON([]byte(schemaJSON), &schema); err != nil {
 			return nil, err
 		}
 		properties, _ := schema["properties"].(map[string]any)
@@ -211,7 +210,7 @@ func validateWorkChange(_ context.Context, read func(string, ...any) store.Row, 
 			return nil, err
 		}
 		var old map[string]any
-		if err := json.Unmarshal([]byte(oldJSON), &old); err != nil {
+		if err := decodeJSON([]byte(oldJSON), &old); err != nil {
 			return nil, err
 		}
 		// Existing object.update preserves generated fields and forbids supplying them.
@@ -220,7 +219,7 @@ func validateWorkChange(_ context.Context, read func(string, ...any) store.Row, 
 			return nil, err
 		}
 		var schema map[string]any
-		if err := json.Unmarshal([]byte(schemaJSON), &schema); err != nil {
+		if err := decodeJSON([]byte(schemaJSON), &schema); err != nil {
 			return nil, err
 		}
 		properties, _ := schema["properties"].(map[string]any)

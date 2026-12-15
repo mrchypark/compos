@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"github.com/mrchypark/compos/internal/jsonvalue"
 )
 
 type Definition struct {
@@ -128,7 +130,7 @@ func ValidateCommand(c Command) error {
 		return reject("validation_failed", "target aggregate_id does not match the command registry")
 	}
 	var payload any
-	if err := json.Unmarshal(c.Payload, &payload); err != nil {
+	if err := decodeJSON(c.Payload, &payload); err != nil {
 		return reject("validation_failed", "payload must be valid JSON")
 	}
 	if err := validateSchema("payload", payload, d.PayloadSchema, 0); err != nil {
@@ -233,9 +235,7 @@ func validateSchema(path string, value any, s map[string]any, depth int) error {
 }
 
 func equalJSON(a, b any) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
+	return jsonvalue.Equal(a, b)
 }
 
 func matchesType(v any, t any) bool {

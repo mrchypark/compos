@@ -9,10 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"reflect"
 	"strings"
 	"time"
 
+	"github.com/mrchypark/compos/internal/jsonvalue"
 	"github.com/mrchypark/compos/internal/kernel"
 	"github.com/mrchypark/compos/internal/store"
 )
@@ -132,7 +132,7 @@ func (s *Server) advanceWorkflows(ctx context.Context) error {
 			return err
 		}
 		var value map[string]any
-		if err := json.Unmarshal([]byte(payload), &value); err != nil {
+		if err := decodeNumberJSON([]byte(payload), &value); err != nil {
 			rows.Close()
 			return err
 		}
@@ -156,7 +156,7 @@ func (s *Server) advanceWorkflow(ctx context.Context, run workflowRun) error {
 		return s.completeWorkflow(ctx, run, run.principalID, "failed", map[string]any{}, "workflow revision is unavailable")
 	}
 	var spec map[string]any
-	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+	if err := decodeNumberJSON([]byte(raw), &spec); err != nil {
 		return err
 	}
 	steps, _ := spec["steps"].([]any)
@@ -337,9 +337,9 @@ func workflowCondition(condition map[string]any, state *workflowState) (bool, er
 	case "not_exists":
 		return !exists, nil
 	case "eq":
-		return exists && reflect.DeepEqual(value, condition["right"]), nil
+		return exists && jsonvalue.Equal(value, condition["right"]), nil
 	case "not_eq":
-		return !exists || !reflect.DeepEqual(value, condition["right"]), nil
+		return !exists || !jsonvalue.Equal(value, condition["right"]), nil
 	default:
 		return false, fmt.Errorf("unsupported workflow condition operator")
 	}
@@ -410,7 +410,7 @@ func (s *Server) functionTerminal(ctx context.Context, workspace, stream, invoca
 		return "", nil, false, err
 	}
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+	if err := decodeNumberJSON([]byte(raw), &payload); err != nil {
 		return "", nil, false, err
 	}
 	output, _ := payload["output"].(map[string]any)
@@ -428,7 +428,7 @@ func (s *Server) workflowRouteSubmission(ctx context.Context, run workflowRun, s
 		return nil, err
 	}
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+	if err := decodeNumberJSON([]byte(raw), &payload); err != nil {
 		return nil, err
 	}
 	output, ok := payload["submission"].(map[string]any)

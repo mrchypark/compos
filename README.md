@@ -9,11 +9,20 @@ This feature branch uses this runtime split:
 - Go owns the API server, Kernel command runtime, embedded SQL runtime, and search syncer.
 - `github.com/mrchypark/rhiza` is the embedded canonical SQL/Graph/KV runtime;
   `github.com/ncruces/go-sqlite3` is the local/test storage driver.
-  Compos pins Rhiza v0.27.3, which provides SQL, Graph, KV,
+  Compos pins Rhiza v0.37.0, which provides SQL, Graph, KV,
   atomic statement batches, and bounded native graph traversal in that same
   embedded runtime. Local SQLite mode uses WAL, immediate write transactions, per-connection
   foreign keys, a busy timeout, RFC3339 timestamps, schema identity checks, and
   online backups. Rhiza mode owns commits, checkpoints, and recovery.
+
+Before upgrading existing Rhiza data, preserve a backup. Compos `-backup` is
+unsupported in Rhiza mode; backup planning must consider each node's local state
+and the shared object store. Consistent backup and restore procedures for each
+topology remain unverified pending confirmation from the Rhiza maintainers.
+Rhiza v0.28.0 changes the Graph storage format: older SDKs reject a Graph catalog
+written by the new SDK, so rollback requires a pre-upgrade backup. Mixed-version
+HA and rolling upgrades have not been verified. See the [v0.28.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0)
+and the [v0.37.0 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.37.0).
 
 The legacy PocketBase-backed application implementation has been removed from
 this greenfield tree. Accounts and workspace-to-person identity mapping belong
@@ -43,14 +52,19 @@ The product's highest-level vocabulary and boundaries are defined by the
 
 ## Current Implementation Notes
 
-- `COMPOS_RHIZA_DATA_DIR=./data go run ./cmd/server` starts Compos with an
+- `RHIZA_APP_MODE=direct RHIZA_LOCAL=true RHIZA_CLUSTER_ID=compos RHIZA_NODE_ID=node-1 RHIZA_DATA_DIR=./data go run ./cmd/server` starts an
   in-process Rhiza SQL node. No standalone database server is started.
-  `COMPOS_SQLITE_PATH` selects the database and `COMPOS_BIND` selects the bind
-  address. In local SQLite mode,
+  `COMPOS_BIND` selects the bind address. In SQLite mode only,
+  `COMPOS_SQLITE_PATH` selects the database and
   `go run ./cmd/server -backup /safe/path/backup.sqlite` takes an online backup
   and exits; direct SQLite backup is disabled in Rhiza mode.
-  When object storage is configured, durability defaults to `before-ack`;
-  multi-node membership refuses to start with a weaker mode. Rhiza-mode Kernel
+  The [direct example](deploy/rhiza-direct/compos.example.yaml) uses
+  `RHIZA_OBJSTORE_DURABILITY=async`, the default without `RHIZA_PVC_CONFIG`.
+  Direct multi-member clusters also support async. The [managed profile](deploy/rhiza-managed/runtime.example.json)
+  selects async explicitly via `Storage.objstore_durability`.
+  An async ACK does not prove remote persistence. Check `App.Close()` errors:
+  a ready Local instance syncs on orderly close, not on every async ACK.
+  Rhiza-mode Kernel
   commands and workspace provisioning commit as deterministic atomic batches.
 - `COMPOS_CONDUCTOR_URL` enables delivery of connector/native Function requests
   from the durable outbox to Conductor. `COMPOS_CONDUCTOR_TOKEN` authenticates
@@ -63,16 +77,23 @@ The product's highest-level vocabulary and boundaries are defined by the
   generic object, relation, automation, and deletion commands.
 - SQLite is a declared local/test single-node support mode. Embedded Rhiza owns
   production canonical commits, checkpoint bootstrap, replicated logs, and
-  recovery. A single Rhiza node with remote `before-ack` durability can recover
-  from object storage, but does not provide multi-node HA.
-  With no members configured, Compos leaves `Local` false: Rhiza uses a
-  QuePaxa single voter with quorum one. Copies of the same identity in separate
-  data directories form independent single-voter quorums and do not fence one
-  another. Production deployments must ensure a single writer for the object
-  storage namespace and stop the prior process and all its outstanding
-  operations before replacement. This prerequisite also applies to Rhiza Local
-  mode. Release recovery tests do not enforce it. Switching existing Compos data
-  to Local mode is not supported: compatibility has not been verified.
+  recovery. A non-Local single voter needs its original data root. **Never
+  restore it onto a blank disk or switch it to Local**.
+- For [single-node DR](docs/rhiza-dr.md#new-installation), create a new store
+  with `RHIZA_LOCAL=true` and `RHIZA_OBJSTORE_DURABILITY=async`
+  with an independent object store from the first open. Configure no peer
+  listener, membership or enrollment. This is not HA or writer fencing.
+  Only published data can be restored. A crash can lose acknowledged writes.
+  For planned recovery, drain writes, shut down cleanly, check for close errors and
+  prevent restart. The entire data root must be absent, not an empty directory.
+  Reopen via `rhiza.Open` with the same configuration and archive binding.
+  See [Local recovery and Kiri checks](docs/rhiza-dr.md).
+- For isolated three-voter experiments, see the [operator guide](docs/rhiza-operator-integration.md)
+  and [three-Pod managed example](deploy/rhiza-managed/compos.example.yaml).
+  The operator-provided `RHIZA_CLUSTER_UID` selects managed mode automatically.
+  Startup still requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
+  Managed mode does not support a single replica or automatic generation DR.
+  These are distinct installations, not a scale-up or migration path.
 - Compos has no authentication or authorization mode. HTTP routes accept requests
   without credentials and attribute every request to the fixed principal `local`.
   Protected deployments must enforce access control and authenticate callers at
@@ -146,9 +167,10 @@ go run ./cmd/server \
 ```
 
 Requests then use `http://127.0.0.1:3000` without credentials and are audited as
-the fixed principal `local`. The SQLite path is standalone only. Set `-rhiza-data` for a single-node
-Rhiza durable runtime; supply more than one `COMPOS_RHIZA_MEMBERS` entry and a
-`before-ack` object store for HA.
+the fixed principal `local`. The SQLite path is standalone only. For new direct
+deployments use `RHIZA_APP_MODE=direct` and `RHIZA_DATA_DIR`.
+Direct HA requires multiple `RHIZA_CLUSTER_MEMBERS` entries and a shared object store. Managed deployments
+use the [operator's runtime profile](docs/rhiza-operator-integration.md) instead.
 
 ## License
 

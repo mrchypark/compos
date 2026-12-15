@@ -66,15 +66,15 @@ SOFTWARE.
 
 ## Additional Linux binary notices
 
-The Linux amd64 server dependency graph (CGO enabled) and search-syncer dependency graph (CGO disabled) were obtained with `go list -deps` from the root module using Go 1.27.4. Selected versioned module license, copyright, patent and NOTICE files, and Go license and patent text are reproduced in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). The bundle omits Rhiza's MIT notices under separate permission granted for Compos binary distributions. This permission does not cover other third-party notices or other forms of distribution. Some included nested texts may apply only to unused upstream files. The dependency graph may differ on other architectures or with other build settings; update and review the notices for each release.
+The Linux amd64 server dependency graph (CGO enabled) and search-syncer dependency graph (CGO disabled) were obtained with `go list -deps` from the root module using Go 1.27.5. Selected versioned module license, copyright, patent and NOTICE files, and Go license and patent text are reproduced in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). The bundle omits Rhiza's MIT notices under separate permission granted for Compos binary distributions. This permission does not cover other third-party notices or other forms of distribution. Some included nested texts may apply only to unused upstream files. The dependency graph may differ on other architectures or with other build settings; update and review the notices for each release.
 
 ### SQLite translation and supporting code
 
-The server imports the core and FTS5 packages from `github.com/ncruces/go-sqlite3-wasm/v3` v3.2.35304. Its [build scripts](https://github.com/ncruces/go-sqlite3-wasm/tree/v3.2.35304/build) identify SQLite 3.53.4, its extensions, and generated C library and allocator code as inputs; the [FTS5 build](https://github.com/ncruces/go-sqlite3-wasm/tree/v3.2.35304/fts5/build) uses the same SQLite release. SQLite states that its deliverable code is [dedicated to the public domain](https://www.sqlite.org/copyright.html). The translation's [README](https://github.com/ncruces/go-sqlite3-wasm/blob/v3.2.35304/README.md) states that the original licenses remain in effect for translated code.
+The server imports the core, FTS5 and parser packages from `github.com/ncruces/go-sqlite3-wasm/v6` v6.8.35500. The module and parser licenses are reproduced in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). SQLite states that its deliverable code is [dedicated to the public domain](https://www.sqlite.org/copyright.html). This does not extend to separately licensed supporting code.
 
-The translation module selects `github.com/ncruces/wasm2go` v0.4.11 as its generator. Its `libc-gen` supplies the C and Go support code used by the build, including [Doug Lea's malloc](https://github.com/ncruces/wasm2go/blob/v0.4.11/libc-gen/c/malloc.c), which is included by the core build through `malloc_sbrk.c`. The following texts are reproduced from that version's [license](https://github.com/ncruces/wasm2go/blob/v0.4.11/LICENSE) and allocator source.
+The translation module selects `github.com/ncruces/wasm2go` v0.4.25 as its generator. The generator's [MIT license](https://github.com/ncruces/wasm2go/blob/v0.4.25/LICENSE) and the existing notice for Doug Lea's allocator are included below.
 
-#### wasm2go v0.4.11
+#### wasm2go v0.4.25
 
 MIT License
 

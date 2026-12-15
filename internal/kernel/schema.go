@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mrchypark/compos/internal/jsonvalue"
 )
 
 var tokenPattern = regexp.MustCompile(`\{\{(today:[A-Za-z0-9_-]+|sequence:[1-9][0-9]*|field:[A-Za-z_][A-Za-z0-9_]*|relation:[A-Za-z_][A-Za-z0-9_.]*)\}\}`)
@@ -16,7 +18,7 @@ var relationTokenPattern = regexp.MustCompile(`\{\{relation:([A-Za-z_][A-Za-z0-9
 
 func validateFieldSchema(raw json.RawMessage) (map[string]any, error) {
 	var s map[string]any
-	if err := json.Unmarshal(raw, &s); err != nil {
+	if err := decodeJSON(raw, &s); err != nil {
 		return nil, reject("schema_mismatch", "field_schema must be a JSON object")
 	}
 	if _, exists := s["type"]; !exists {
@@ -152,8 +154,15 @@ func validateRegisteredSchema(path string, s map[string]any, depth int) error {
 			return reject("schema_mismatch", path+" minLength exceeds maxLength")
 		}
 	}
-	if min, minOK := number(s["minimum"]); minOK {
-		if max, maxOK := number(s["maximum"]); maxOK && min > max {
+	for _, key := range []string{"minimum", "maximum"} {
+		if raw, exists := s[key]; exists {
+			if _, ok := jsonvalue.Number(raw); !ok {
+				return reject("schema_mismatch", path+" "+key+" must be a supported number")
+			}
+		}
+	}
+	if min, minOK := jsonvalue.Number(s["minimum"]); minOK {
+		if max, maxOK := jsonvalue.Number(s["maximum"]); maxOK && min.Cmp(max) > 0 {
 			return reject("schema_mismatch", path+" minimum exceeds maximum")
 		}
 	}
@@ -285,11 +294,11 @@ func validateFieldValue(value any, field map[string]any, path string) error {
 			}
 		}
 	}
-	if n, ok := number(value); ok {
-		if min, ok := number(field["minimum"]); ok && n < min {
+	if n, ok := jsonvalue.Number(value); ok {
+		if min, ok := jsonvalue.Number(field["minimum"]); ok && n.Cmp(min) < 0 {
 			return reject("schema_mismatch", path+" is below minimum")
 		}
-		if max, ok := number(field["maximum"]); ok && n > max {
+		if max, ok := jsonvalue.Number(field["maximum"]); ok && n.Cmp(max) > 0 {
 			return reject("schema_mismatch", path+" exceeds maximum")
 		}
 	}
@@ -446,7 +455,14 @@ func schemaTypes(raw any) ([]string, error) {
 func number(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
-		return n, true
+		_, ok := jsonvalue.Number(n)
+		return n, ok
+	case json.Number:
+		if _, ok := jsonvalue.Number(n); !ok {
+			return 0, false
+		}
+		value, err := n.Float64()
+		return value, err == nil
 	case int:
 		return float64(n), true
 	case int64:
@@ -456,16 +472,7 @@ func number(v any) (float64, bool) {
 	}
 }
 func integer(v any) (int64, bool) {
-	switch n := v.(type) {
-	case int:
-		return int64(n), true
-	case int64:
-		return n, true
-	case float64:
-		return int64(n), n == float64(int64(n))
-	default:
-		return 0, false
-	}
+	return jsonvalue.Int64(v)
 }
 
 func validateStateMachine(raw any) error {

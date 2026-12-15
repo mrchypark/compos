@@ -26,7 +26,9 @@ COMPOS_RELEASE_AZURE_ENDPOINT=$(docker port "$azure" 4577/tcp)
 export COMPOS_RELEASE_S3_ENDPOINT COMPOS_RELEASE_GCS_ENDPOINT COMPOS_RELEASE_AZURE_ENDPOINT
 for endpoint in "$COMPOS_RELEASE_S3_ENDPOINT" "$COMPOS_RELEASE_GCS_ENDPOINT" "$COMPOS_RELEASE_AZURE_ENDPOINT"; do
   ready=0
-  for attempt in $(seq 1 60); do
+  attempt=0
+  while [ "$attempt" -lt 60 ]; do
+    attempt=$((attempt + 1))
     if curl -s --max-time 1 -o /dev/null "http://$endpoint/"; then ready=1; break; fi
     sleep 1
   done

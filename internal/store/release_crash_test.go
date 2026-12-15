@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func TestReleaseSingleNodeCrashRecovery(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
-			config := rhiza.Config{ClusterID: "release-crash", NodeID: "node-1", DataDir: t.TempDir(), PeerAddr: "127.0.0.1:0", ObjStoreDurability: rhiza.ObjectStoreDurabilityBeforeAck}
+			config := rhiza.Config{ClusterID: "release-crash", NodeID: "node-1", DataDir: filepath.Join(t.TempDir(), "data"), Local: true, ObjStoreDurability: rhiza.ObjectStoreDurabilityBeforeAck}
 			configureReleaseProvider(t, ctx, provider, &config)
 			encoded, err := json.Marshal(config)
 			if err != nil {
@@ -85,7 +86,7 @@ func TestReleaseSingleNodeCrashRecovery(t *testing.T) {
 			if err == nil {
 				t.Fatal("writer exited without being killed")
 			}
-			config.DataDir = t.TempDir()
+			setAsideStoppedLocalRoot(t, config.DataDir)
 			recovered, err := OpenRhiza(ctx, config)
 			if err != nil {
 				t.Fatalf("open from archive after process kill: %v", err)

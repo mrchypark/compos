@@ -271,7 +271,7 @@ func copyWorkChange(change workChange) (workChange, error) {
 		return workChange{}, err
 	}
 	copy := change
-	if err := json.Unmarshal(raw, &copy.Payload); err != nil {
+	if err := decodeJSON(raw, &copy.Payload); err != nil {
 		return workChange{}, err
 	}
 	return copy, nil

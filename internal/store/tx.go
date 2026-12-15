@@ -26,7 +26,7 @@ type Tx interface {
 }
 
 func (s *Store) Transact(ctx context.Context, requestID string, fn func(Tx) error) error {
-	if s.rhiza != nil {
+	if s.runtime != nil {
 		return ErrInteractiveTransactionUnsupported
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
@@ -41,10 +41,10 @@ func (s *Store) Transact(ctx context.Context, requestID string, fn func(Tx) erro
 }
 
 func (s *Store) ApplyStatements(ctx context.Context, requestID string, statements []rhiza.SQLStatement) error {
-	if s.rhiza == nil {
+	if s.runtime == nil {
 		return errors.New("replicated SQL statements require Rhiza storage")
 	}
-	response, err := s.rhiza.Execute(ctx, rhiza.ExecuteRequest{
+	response, err := s.executeRhiza(ctx, rhiza.ExecuteRequest{
 		RequestID: compactSQLRequestID(requestID), Statements: statements,
 	})
 	if err != nil {
@@ -69,8 +69,8 @@ func (s *Store) Exec(ctx context.Context, requestID, query string, args ...any) 
 
 // ExecAffected executes one write through the canonical store boundary.
 func (s *Store) ExecAffected(ctx context.Context, requestID, query string, args ...any) (int64, error) {
-	if s.rhiza != nil {
-		response, err := s.rhiza.Execute(ctx, rhiza.ExecuteRequest{
+	if s.runtime != nil {
+		response, err := s.executeRhiza(ctx, rhiza.ExecuteRequest{
 			RequestID: compactSQLRequestID(requestID), SQL: query, Args: args,
 		})
 		if err != nil {

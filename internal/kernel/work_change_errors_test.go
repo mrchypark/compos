@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/mrchypark/rhiza"
 )
 
 func TestWorkChangeErrorAddsAddressableDetails(t *testing.T) {
@@ -16,6 +18,14 @@ func TestWorkChangeErrorAddsAddressableDetails(t *testing.T) {
 	}
 	if commandErr.Outcome != "schema_mismatch" || commandErr.Details == nil || *commandErr.Details.ChangeIndex != 2 || commandErr.Details.ClientRef != "item-draft-1" || commandErr.Details.BindingID != "items" || commandErr.Details.Field != "quantity" || commandErr.Details.Code != "schema_mismatch" {
 		t.Fatalf("error=%+v details=%+v", commandErr, commandErr.Details)
+	}
+}
+
+func TestWorkChangeErrorPreservesUnknownOutcome(t *testing.T) {
+	err := workChangeError(rhiza.ErrCommitUnknown, 0, workChange{}, "")
+	var e *CommandError
+	if !errors.As(err, &e) || e.Outcome != "commit_unknown" || e.Retryable {
+		t.Fatalf("error=%v", err)
 	}
 }
 

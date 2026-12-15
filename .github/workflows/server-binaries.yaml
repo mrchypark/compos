@@ -90,10 +90,20 @@ jobs:
           $root = (Resolve-Path smoke).Path
           $url = "http://127.0.0.1:$port"
           foreach ($backend in 'sqlite', 'rhiza') {
-            $storage = if ($backend -eq 'sqlite') { @('-database', "$root/compos.sqlite") } else { @('-rhiza-data', "$root/rhiza") }
+            $storage = @{}
+            if ($backend -eq 'sqlite') {
+              $storage.COMPOS_SQLITE_PATH = "$root/compos.sqlite"
+            } else {
+              $storage.RHIZA_APP_MODE = 'direct'
+              $storage.RHIZA_LOCAL = 'true'
+              $storage.RHIZA_DATA_DIR = "$root/rhiza"
+              $storage.RHIZA_CLUSTER_ID = 'compos-smoke'
+              $storage.RHIZA_NODE_ID = 'n1'
+              $storage.RHIZA_OBJSTORE_DURABILITY = 'async'
+            }
             $workspace = @{ name = 'Smoke'; key = 'smoke'; idempotency_key = 'smoke-workspace' } | ConvertTo-Json
             for ($attempt = 0; $attempt -lt 2; $attempt++) {
-              $process = Start-Process -FilePath $exe -ArgumentList (@('-bind', "127.0.0.1:$port") + $storage) -PassThru -RedirectStandardOutput "$root/$backend-$attempt.out" -RedirectStandardError "$root/$backend-$attempt.err"
+              $process = Start-Process -FilePath $exe -ArgumentList @('-bind', "127.0.0.1:$port") -Environment $storage -PassThru -RedirectStandardOutput "$root/$backend-$attempt.out" -RedirectStandardError "$root/$backend-$attempt.err"
               try {
                 $healthy = $false
                 for ($i = 0; $i -lt 60; $i++) {
