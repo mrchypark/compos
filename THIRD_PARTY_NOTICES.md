@@ -6,7 +6,7 @@ The `compos-search-syncer` dependency set, as resolved from the root Go module f
 
 This notice covers only these Go modules. It is not a complete notice for the Compos server, the exporter, the Go toolchain, or container base images and operating-system packages. Release packaging must provide all applicable notices and license texts for each distributed artifact.
 
-### github.com/andybalholm/brotli v1.1.1
+### github.com/andybalholm/brotli v1.2.8
 
 Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
 
@@ -28,7 +28,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-### github.com/golang-jwt/jwt/v5 v5.3.1
+### github.com/golang-jwt/jwt/v5 v5.4.0
 
 Copyright (c) 2012 Dave Grijalva
 Copyright (c) 2021 golang-jwt maintainers

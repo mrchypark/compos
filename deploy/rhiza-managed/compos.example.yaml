@@ -1,6 +1,5 @@
 # EXPERIMENTAL, UNSAFE: isolated tests only; not production or existing data.
-# Replace namespace, image and profile Secret. This template fails closed until
-# the explicitly unsafe test-only opt-in below is deliberately uncommented.
+# New dedicated namespace only. See docs/rhiza-operator-integration.md before replacing digest pins.
 apiVersion: rhiza.mrchypark.dev/v1alpha2
 kind: RhizaCluster
 metadata:
@@ -23,20 +22,20 @@ spec:
       spec:
         containers:
           - name: compos
-            image: example.invalid/compos:replace-me
-            # Operator injects RHIZA_CLUSTER_UID; isolated experiments only:
-            # env:
-              # - name: COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA
-              #   value: "true"
+            image: example.invalid/compos@sha256:1111111111111111111111111111111111111111111111111111111111111111
+            env:
+              - {name: COMPOS_BIND, value: ":8080"}
+              # Isolated test copy only; default must fail closed:
+              # - {name: COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA, value: "true"}
             ports:
               - name: http
-                containerPort: 7878
+                containerPort: 8080
                 protocol: TCP
               - name: peer-quic
-                containerPort: 9000
+                containerPort: 9090
                 protocol: UDP
             readinessProbe:
               timeoutSeconds: 6
               httpGet:
                 path: /readyz
-                port: 7878
+                port: 8080

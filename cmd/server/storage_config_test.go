@@ -227,3 +227,27 @@ func TestNativePVCConflicts(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedGenerationGuard(t *testing.T) {
+	clearStorageEnv(t)
+	const key = "RHIZA_GENERATION_GUARD"
+	t.Setenv("RHIZA_CLUSTER_UID", "uid")
+	t.Setenv(key, "async-guard-v1")
+	if _, _, err := storageConfig(false); err == nil {
+		t.Fatal("guard bypassed approval")
+	}
+	t.Setenv(managedApproval, "true")
+	for _, version := range []string{"async-guard-v1", "before-ack-guard-v1", "", "invalid"} {
+		t.Setenv(key, version)
+		cfg, managed, err := storageConfig(false)
+		want := version == "async-guard-v1" || version == "before-ack-guard-v1"
+		if cfg != nil || managed != want || (err == nil) != want || os.Getenv(key) != version {
+			t.Errorf("%q managed=%v err=%v", version, managed, err)
+		}
+	}
+	nativeDirect(t, t.TempDir())
+	t.Setenv(key, "async-guard-v1")
+	if _, _, err := storageConfig(false); err == nil {
+		t.Fatal("direct accepted generation guard")
+	}
+}

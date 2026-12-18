@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,5 +194,43 @@ func TestDirectRhizaAppAsyncRestore(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func (*recoveryAppProbe) GuardProbe(_ context.Context, auth, nonce string) (network.RecoveryProbe, error) {
+	if auth != "Bearer operator" || nonce != strings.Repeat("a", 64) {
+		return network.RecoveryProbe{}, managedsql.ErrGuardProbeForbidden
+	}
+	return network.RecoveryProbe{}, nil
+}
+
+func TestManagedGuardProbe(t *testing.T) {
+	s, err := initializeManagedApp(context.Background(), new(recoveryAppProbe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	path := "/recovery/probe?nonce=" + strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		db        *Store
+		url, auth string
+		want      int
+	}{
+		{s, path, "", 403},
+		{s, path, "Bearer wrong", 403},
+		{s, path + "&extra=1", "Bearer operator", 403},
+		{s, path, "Bearer operator", 200},
+		{s, "/readyz", "", 404},
+		{new(Store), path, "Bearer operator", 404},
+	} {
+		req := httptest.NewRequest("GET", tc.url, nil)
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		w := httptest.NewRecorder()
+		tc.db.WithGuardProbe(http.NotFoundHandler()).ServeHTTP(w, req)
+		if w.Code != tc.want || (tc.want == 200 && w.Header().Get("Cache-Control") != "no-store") {
+			t.Errorf("%s: got %d, want %d", tc.url, w.Code, tc.want)
+		}
 	}
 }

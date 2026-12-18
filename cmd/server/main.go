@@ -113,7 +113,7 @@ func runServer() (result error) {
 		log.Printf("compos-server topology=%s", topologyLabel(db.Kind(), rhizaMemberCount))
 	}
 	log.Printf("compos-server listening on http://%s", listener.Addr())
-	return serveUntilDrained(shutdown, listener, handler, 10*time.Second)
+	return serveUntilDrained(shutdown, listener, db.WithGuardProbe(handler), 10*time.Second)
 }
 
 func topologyLabel(storage string, members int) string {

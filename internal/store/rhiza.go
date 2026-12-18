@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -101,6 +102,15 @@ func openManagedRhizaUnverified(ctx context.Context) (*Store, error) {
 		return nil, fmt.Errorf("open managed rhiza: %w", err)
 	}
 	return initializeManagedApp(ctx, app)
+}
+
+// WithGuardProbe uses the same managed App as SQL and request recovery.
+func (s *Store) WithGuardProbe(next http.Handler) http.Handler {
+	app, ok := s.runtime.(managedruntime.App)
+	if !ok || !s.ExperimentalManaged() {
+		return next
+	}
+	return managedruntime.WithGuardProbe(next, app)
 }
 
 func initializeManagedApp(ctx context.Context, app managedruntime.App) (*Store, error) {

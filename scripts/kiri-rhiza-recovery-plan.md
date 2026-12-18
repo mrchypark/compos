@@ -3,18 +3,71 @@
 Run `sh scripts/kiri-rhiza-e2e.sh managed async` or
 `sh scripts/kiri-rhiza-e2e.sh direct async` for a fresh isolated run.
 The second argument defaults to `async`, matching all deployment profiles.
-`before-ack` is an explicit comparison option only.
+`before-ack` is a direct-mode comparison option only.
 The printed evidence directory contains source hashes,
-run parameters, and cleanup status. For managed runs check the official chart
-snapshot, Helm manifest, operator-image.json, runtime-summary.json and voter
-observations. Existing cluster CRDs are not installed or upgraded.
+run parameters and cleanup status. Direct mode uses Kiri Kubernetes with
+VersityGW, and checks restoration after clean shutdown. Managed mode runs a
+disposable, privileged k3s node inside Kiri Docker, with its own CRDs,
+Floci S3 and the v0.42.0 operator. Set `COMPOS_TEST_CHAOS=1` for additional
+Chaos Mesh one- and two-voter outages with 120s limits before manual recovery.
+The default managed run (`COMPOS_TEST_RECOVERY=OFF`) checks a stable Service
+and a manual, irreversible source seal for this disposable history only.
+Inspect the operator image, manual transition, Service routing, old and new UIDs,
+recovered workspace and stale-access responses. Async recovery may lose
+unpublished writes. Only HTTP 200 with the matching `committed` workspace ID
+passes the restore check. An `unknown` result proves neither publication nor loss.
+This drill is not a production migration.
 
-Direct uses RHIZA_APP_MODE=direct and Local with VersityGW. Check both
-terminal exit codes, the post-close object listing, distinct Pod UIDs and
-the matching committed result recovered on a new empty volume. This tests
-orderly shutdown, not survival of async ACKs after an abrupt crash.
-Managed tests exercise quorum loss and restoration, not archive DR or
-automatic resolution of every unknown outcome.
+The topology remains three voters with the default archive format. The v0.39.0
+fixed learners are non-voting and are not part of this drill. Archive compression
+and inline tails remain disabled: v0.40.0 introduced them as opt-in for new
+clusters only, older readers cannot open the new format, and inline tails are
+unsupported for managed clusters. The v0.41.0 Graph property indexes are optional
+and are not enabled for this SQL/KV drill.
+
+## Automatic GuardOnly A/B
+
+Use A for the isolated demonstration. B selects the same automatic path in
+v0.42.0; use a new run if separate B evidence is needed. Do not set
+`COMPOS_TEST_CHAOS=1` or use the PodChaos helper for this scenario.
+
+```sh
+COMPOS_TEST_RECOVERY=A sh scripts/kiri-rhiza-e2e.sh managed async
+# Optional independent run:
+COMPOS_TEST_RECOVERY=B sh scripts/kiri-rhiza-e2e.sh managed async
+```
+
+1. Confirm the disposable k3s context, the `networkchaos` controller,
+   established NetworkChaos CRD and working chaos-daemon with `NET_ADMIN`.
+   Stop if unavailable; do not grant privileges on shared Kiri. Verify
+   eight-second grace, three Ready source voters, an acknowledged workspace
+   and authenticated probe access. Record the operator and source Pod names,
+   UIDs and addresses, Service UID, source UID and automatic armed hash.
+2. Create one namespace-scoped NetworkChaos: `action: partition`,
+   `direction: both`, `duration: 120s`. Select exactly the operator Pod by
+   name and target exactly the three recorded source Pod names, all selected
+   on each side. Avoid labels that could match replacement Pods. Record the
+   experiment UID, actual targets, timestamps and active injection status.
+   Confirm operator probes fail while voter peers, storage, Kubernetes API
+   and new voters remain reachable. An injection condition alone is not proof.
+3. Capture the Service before, during and after injection. Require armed →
+   `quorum-lost-since` → `recovery-source` without a manual trigger. Correlate
+   the grace interval and automatic decision with active isolation. If the
+   fault expires before that decision, report inconclusive. Apply the
+   [transition and routing checks](../docs/rhiza-operator-integration.md#automatic-guardonly-drill-a-optional-b).
+   Check EndpointSlice ready addresses against replacement Pod IPs; a
+   Service port-forward alone only exercises one Pod.
+4. Remove only the recorded fault after checking its UID, including on
+   interruption. Confirm deletion and restored connectivity independently.
+   Recheck all three source UIDs and directly contact each old HTTP listener.
+   Require an explicit sealed write rejection and a refused strong read
+   (503, unknown, no result), not a timeout. Do not require sealed voters to
+   become Ready. Via the stable Service compare the original workspace ID
+   and verify a fresh write and read. Record any missing async ACKs; never
+   retry ambiguous writes.
+5. Retain redacted observations and cleanup status. Verify owned forwards,
+   disposable node, network, run image and temporary files are gone. If
+   teardown prevents observing network restoration, mark it unverified.
 
 ## Additional recovery scenarios (plan only)
 

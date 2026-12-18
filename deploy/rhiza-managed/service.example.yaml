@@ -1,0 +1,16 @@
+# Create once AFTER source readiness. Never reconcile selectors after cutover.
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: replace-me
+  name: compos-http
+spec:
+  type: ClusterIP
+  selector:
+    rhiza.mrchypark.dev/cluster-uid: replace-with-source-uid
+    rhiza.mrchypark.dev/generation: "0"
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: http
