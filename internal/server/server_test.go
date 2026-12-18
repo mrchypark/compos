@@ -303,3 +303,47 @@ func TestExternalKnowledgeBoundary(t *testing.T) {
 		t.Fatalf("snapshot: %s", snapshot.Body.String())
 	}
 }
+
+type commitAfterFirstRead struct {
+	*store.Store
+	commit func()
+}
+
+func (db *commitAfterFirstRead) ReadRow(ctx context.Context, consistency store.ReadConsistency, query string, args ...any) store.Row {
+	row := db.Store.ReadRow(ctx, consistency, query, args...)
+	if db.commit != nil {
+		db.commit()
+		db.commit = nil
+	}
+	return row
+}
+
+func TestRhizaWorkspaceCreationConcurrentReplay(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "workspace-replay", NodeID: "n1", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	create := func(s workspaceRhizaStore) (any, bool, error) {
+		const payload = `{"name":"Same","key":"same","idempotency_key":"same"}`
+		return createWorkspaceRhiza(ctx, s, "local", "Same", "same", "same", payload, sha([]byte(payload)))
+	}
+	var winner any
+	// Rhiza materializes the first read before Scan. Commit the winner after
+	// that snapshot but before the losing caller can issue its next read.
+	loser := &commitAfterFirstRead{Store: db, commit: func() {
+		var created bool
+		winner, created, err = create(db)
+		if err != nil || !created {
+			t.Fatalf("winner created=%v err=%v", created, err)
+		}
+	}}
+	replay, created, err := create(loser)
+	if err != nil || created || winner == nil {
+		t.Fatalf("replay created=%v err=%v", created, err)
+	}
+	if canonical(replay) != canonical(winner) {
+		t.Fatalf("replay=%v winner=%v", replay, winner)
+	}
+}
