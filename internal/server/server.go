@@ -178,7 +178,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	created := false
 	var err error
 	if s.store.Kind() == "rhiza" {
-		response, created, err = s.createWorkspaceRhiza(r.Context(), principal, body.Name, body.Key, body.IdempotencyKey, string(payload), hash)
+		response, created, err = createWorkspaceRhiza(r.Context(), s.store, principal, body.Name, body.Key, body.IdempotencyKey, string(payload), hash)
 	} else {
 		err = s.store.Transact(r.Context(), "workspace:"+principal+":"+body.IdempotencyKey, func(tx store.Tx) error {
 			var storedHash, result string
@@ -241,32 +241,42 @@ func workspaceError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *Server) createWorkspaceRhiza(ctx context.Context, principal, name, key, idempotencyKey, requestJSON, requestHash string) (any, bool, error) {
-	readRequest := func() (any, string, error) {
+type workspaceRhizaStore interface {
+	ReadRow(context.Context, store.ReadConsistency, string, ...any) store.Row
+	ApplyStatements(context.Context, string, []rhiza.SQLStatement) error
+}
+
+func createWorkspaceRhiza(ctx context.Context, db workspaceRhizaStore, principal, name, key, idempotencyKey, requestJSON, requestHash string) (any, bool, error) {
+	// Read the ledger last: a visible workspace and its request committed
+	// atomically, so a matching replay must take precedence over key conflict.
+	lookup := func() (any, error) {
+		var existingID string
+		keyErr := db.ReadRow(ctx, store.ReadLinearizable, `SELECT id FROM workspaces WHERE key=?`, key).Scan(&existingID)
+		if keyErr != nil && !errors.Is(keyErr, sql.ErrNoRows) {
+			return nil, keyErr
+		}
 		var storedHash, result string
-		err := s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT request_hash,result_json FROM workspace_creation_requests WHERE principal_id=? AND idempotency_key=?`, principal, idempotencyKey).Scan(&storedHash, &result)
+		err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT request_hash,result_json FROM workspace_creation_requests WHERE principal_id=? AND idempotency_key=?`, principal, idempotencyKey).Scan(&storedHash, &result)
+		if errors.Is(err, sql.ErrNoRows) {
+			if keyErr == nil {
+				return nil, errors.New("workspace key conflict")
+			}
+			return nil, sql.ErrNoRows
+		}
 		if err != nil {
-			return nil, "", err
+			return nil, err
+		}
+		if storedHash != requestHash {
+			return nil, errors.New("idempotency conflict")
 		}
 		var response any
 		if err := json.Unmarshal([]byte(result), &response); err != nil {
-			return nil, "", err
+			return nil, err
 		}
-		return response, storedHash, nil
+		return response, nil
 	}
-	if response, storedHash, err := readRequest(); err == nil {
-		if storedHash != requestHash {
-			return nil, false, errors.New("idempotency conflict")
-		}
-		return response, false, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return nil, false, err
-	}
-	var existingID string
-	if err := s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT id FROM workspaces WHERE key=?`, key).Scan(&existingID); err == nil {
-		return nil, false, errors.New("workspace key conflict")
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return nil, false, err
+	if existing, err := lookup(); !errors.Is(err, sql.ErrNoRows) {
+		return existing, false, err
 	}
 	id := "wks_" + uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -283,7 +293,7 @@ func (s *Server) createWorkspaceRhiza(ctx context.Context, principal, name, key,
 		{SQL: `INSERT INTO workspaces(id,key,name,version,created_at,updated_at) VALUES(?,?,?,1,?,?)`, Args: []any{id, key, name, now, now}, ExpectedRowsAffected: &one},
 	}
 	statements = append(statements, rhiza.SQLStatement{SQL: `INSERT INTO workspace_creation_requests(principal_id,idempotency_key,request_hash,request_payload_json,result_json,workspace_id,created_at) VALUES(?,?,?,?,?,?,?)`, Args: []any{principal, idempotencyKey, requestHash, requestJSON, string(resultJSON), id, now}, ExpectedRowsAffected: &one})
-	applyErr := s.store.ApplyStatements(ctx, "workspace:"+uuid.NewString(), statements)
+	applyErr := db.ApplyStatements(ctx, "workspace:"+uuid.NewString(), statements)
 	if applyErr == nil {
 		return response, true, nil
 	}
@@ -291,14 +301,8 @@ func (s *Server) createWorkspaceRhiza(ctx context.Context, principal, name, key,
 	if errors.As(applyErr, &notSubmitted) || errors.Is(applyErr, rhiza.ErrCommitUnknown) {
 		return nil, false, applyErr
 	}
-	if existing, storedHash, err := readRequest(); err == nil {
-		if storedHash != requestHash {
-			return nil, false, errors.New("idempotency conflict")
-		}
-		return existing, false, nil
-	}
-	if err := s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT id FROM workspaces WHERE key=?`, key).Scan(&existingID); err == nil {
-		return nil, false, errors.New("workspace key conflict")
+	if existing, err := lookup(); !errors.Is(err, sql.ErrNoRows) {
+		return existing, false, err
 	}
 	return nil, false, applyErr
 }
