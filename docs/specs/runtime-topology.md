@@ -32,7 +32,10 @@ a single writer and stop the previous process and all outstanding operations
 before replacement. Release recovery tests do not verify deployment enforcement.
 Switching existing Compos data to Local mode is unsupported because compatibility
 has not been verified. HA relies on quorum and authenticated learner/membership
-replacement, not physical process kill.
+replacement, not physical process kill. Rhiza v0.39.0 fixed learners are
+non-voting: they can serve local reads and obtain a quorum read barrier for
+strong reads, while local results may be stale; they do not add voters and are
+not selective Graph replication.
 
 After HA quorum loss, a write timeout or `ErrCommitUnknown` has an unknown
 outcome. At the Rhiza API boundary, retain the same request ID and use

@@ -11,11 +11,19 @@ can bypass synchronization and lose writes that already received an ACK.
 Managed mode takes its policy from the [separate profile](../deploy/rhiza-managed/runtime.example.json),
 which explicitly sets `Storage.objstore_durability` to `async`.
 
-Only for a **new single writer**, from the first open, with Rhiza v0.37.0.
+Only for a **new single writer**, from the first open, with Rhiza v0.42.0.
 `RHIZA_LOCAL=true` selects direct `rhiza.Config.Local`; no peer address,
 membership, enrollment, managed identity or SQLite configuration. Never switch an
 existing non-Local store to Local or reopen a non-Local single voter on a blank
 disk. Managed three-replica replacement is not automatic generation DR.
+
+Keep archive compression and inline tails disabled for this path. Rhiza v0.40.0
+introduced both as opt-in for new clusters only, and v0.42.0 leaves them opt-in;
+older readers cannot open the new format. Inline tails are unsupported for Local,
+managed, learners, reconfiguration, seal/fork and automatic archive GC. Rhiza
+v0.39.0 fixed learners are non-voting readers and do not replace the single Local
+writer. v0.41.0 Graph property indexes are optional and do not change Local
+SQL/KV recovery.
 
 ## New installation
 
@@ -83,7 +91,7 @@ own disk is a test fixture, not protection from disk loss.
 
 ## Verification
 
-- [Local verification](../scripts/dr-verify.sh) is being updated. The acceptance
+- [Local verification](../scripts/dr-verify.sh) runs against the server. The acceptance
   check is to create a workspace, drain and stop the server cleanly, verify
   successful exit, move the entire disposable data root aside and reopen.
   Query the read-only result endpoint with the original key and compare the
@@ -98,15 +106,15 @@ own disk is a test fixture, not protection from disk loss.
 - From the repository root, run
   `sh scripts/release/storage-gate-floci.sh "$(mktemp -d)" full` with Docker,
   Go, curl and jq. The [gate](../scripts/release/storage-gate.sh) requires all
-  12 combinations (three tests × filesystem, S3, GCS and Azure). It uses
+  16 combinations (including the official App async test, four tests × filesystem, S3, GCS and Azure). It uses
   digest-pinned Floci emulators, loopback endpoints and disposable SDK
   buckets/containers. Missing, skipped or failed cases block the gate.
 
 ## Kiri: isolated Kubernetes checks
 
 Use only an approved disposable Kiri environment. The [runner](../scripts/kiri-rhiza-e2e.sh)
-targets context `kiri`, builds a Linux arm64 binary from the current working
-tree and imports its image into the Docker container `kiri-k8s` via containerd.
+uses Docker context `kiri` and builds a Linux arm64 binary from the working
+tree. Direct mode uses the Kiri Kubernetes context. Managed mode uses a fresh, privileged k3s container on Kiri with its own API and CRDs.
 It needs kubectl, Helm, yq v4, jq, curl with AWS SigV4, Docker, Go, shasum
 and tar. Run each mode separately from the repository root:
 
@@ -127,15 +135,18 @@ this is not gateway loss, node loss or a fencing test.
 
 **Managed** uses the [experimental operator contract](rhiza-operator-integration.md)
 and [three-voter topology](../deploy/rhiza-managed/compos.example.yaml), not
-Local recovery. The runner installs the operator with `--skip-crds`; compatible
-Rhiza and Chaos Mesh CRDs must already exist. It downloads chart assets and
-creates a Chaos Mesh daemon and cluster-scoped RBAC in addition to namespaced
-resources. It checks concurrent requests and result lookup, then targets one
-and two voters with 120-second PodChaos pod-failure experiments. Check the
-injection evidence, continued writes with one fault, non-success and
-`retryable=false` without quorum, and a fresh write after fault removal.
-Do not resubmit uncertain requests. This does not prove generation recovery
-or durable cross-Pod intent coordination.
+Local recovery. The disposable k3s cluster hosts the pinned Rhiza operator,
+Floci S3 and three NoPVC voters. The test verifies a concurrent
+write and manual GuardOnly recovery using a
+stable Service. A new UID and three Ready voters, preserved published data,
+a successful new write, and rejection of old-generation access are required.
+Async ACK does not establish publication. The runner requires HTTP 200 and the
+same committed workspace ID; an unknown result does not verify restoration.
+Set `COMPOS_TEST_CHAOS=1` to also run bounded Chaos Mesh one- and two-voter
+outages before the manual drill. Neither proves automatic failover or
+cross-Pod intent coordination. See
+[Embedded GuardOnly prerequisites and stop conditions](rhiza-operator-integration.md#embedded-guardonly).
+Never apply the Local empty-root procedure to a managed voter.
 
 Each run prints a fresh namespace and evidence directory. Inspect the retained
 results and cleanup status even on failure. Verify the test namespace, faults,

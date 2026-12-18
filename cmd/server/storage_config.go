@@ -8,6 +8,7 @@ import (
 
 	"github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedruntime"
+	"github.com/mrchypark/rhiza/pkg/operator"
 )
 
 const managedApproval = "COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA"
@@ -33,6 +34,13 @@ func storageConfig(sqlite bool) (*rhiza.Config, bool, error) {
 			return nil, false, fmt.Errorf("%s is retired; use RHIZA_APP_MODE and official RHIZA_* settings", key)
 		case strings.HasPrefix(key, "RHIZA_"):
 			native = true
+			if key == operator.GenerationGuardEnv {
+				version := os.Getenv(key)
+				if mode != "managed" || (version != operator.AsyncGuardVersion && version != operator.GuardOnlyVersion) {
+					return nil, false, errors.New("expected a managed Rhiza generation guard version")
+				}
+				continue
+			}
 			if key == "RHIZA_MEMBERS" {
 				return nil, false, errors.New("use RHIZA_CLUSTER_MEMBERS, not RHIZA_MEMBERS")
 			}
