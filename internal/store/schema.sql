@@ -429,11 +429,16 @@ CREATE TABLE outbox_events (
   event_type TEXT NOT NULL,
   payload_json TEXT NOT NULL CHECK (json_valid(payload_json) AND json_type(payload_json) = 'object'),
   status TEXT NOT NULL CHECK (status IN ('pending','published','failed')),
+  lease_owner TEXT,
+  lease_until TEXT CHECK (lease_until IS NULL OR lease_until GLOB '????-??-??T*Z'),
+  attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  next_attempt_at TEXT CHECK (next_attempt_at IS NULL OR next_attempt_at GLOB '????-??-??T*Z'),
   created_at TEXT NOT NULL CHECK (created_at GLOB '????-??-??T*Z'),
   updated_at TEXT NOT NULL CHECK (updated_at GLOB '????-??-??T*Z'),
   FOREIGN KEY (workspace_id, command_id) REFERENCES command_ledger(workspace_id, command_id)
 ) STRICT;
 CREATE INDEX idx_outbox_events_pending ON outbox_events(workspace_id, created_at) WHERE status = 'pending';
+CREATE INDEX idx_outbox_events_claimable ON outbox_events(next_attempt_at, created_at, id) WHERE status = 'pending';
 CREATE INDEX idx_outbox_events_command ON outbox_events(workspace_id, command_id);
 
 CREATE TABLE projection_events (

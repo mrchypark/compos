@@ -16,7 +16,7 @@ perform delivery and retries. Rhiza is not itself a replacement task scheduler.
 | Canonical business commit, receipt, idempotency | Kernel + Rhiza SQL | No |
 | Replication, checkpoint and empty-disk recovery | Rhiza + configured object store | No |
 | Pending Function/Agent execution delivery | SQL outbox + Compos dispatcher | No |
-| Technical execution retries | Conductor | No |
+| Technical execution retries | Executor | No |
 | Search feed and cursor recovery | projection_events + SearchSyncer | No |
 | Before-submit CLI intent evidence | local bbolt audit journal | No |
 | Off-device audit evidence reconciliation | Removed; no replacement service introduced | No |
@@ -28,7 +28,7 @@ perform delivery and retries. Rhiza is not itself a replacement task scheduler.
   direct `s2-streamstore/s2-sdk-go` dependency have now been removed.
 - Neither the CLI nor server/syncer build depends on that SDK anymore.
 - `internal/kernel/rhiza.go` commits ledger/activity/outbox/projection effects
-  atomically. `internal/server/conductor.go` dispatches committed outbox work.
+  atomically. `internal/server/executor.go` dispatches committed outbox work.
 - `cmd/search-syncer` takes a snapshot and consumes SQL projection events.
 - The CLI keeps `ledger retry` on the normal Kernel path;
   retry uses the original command identity, not a direct storage replay.
@@ -42,7 +42,7 @@ removes its opt-in off-device audit copy. No CLI export or off-device backup
 feature remains. The local request ledger is evidence, not business authority.
 
 Do not remove `outbox_events`, `projection_events`, dispatch workers, cursor
-handling, Kernel idempotency, or Conductor retries merely because Rhiza persists
+handling, Kernel idempotency, or Executor retries merely because Rhiza persists
 their data. Storage durability and reliable delivery are different concerns.
 Also do not confuse S2 stream storage with GCS/S3 object storage used by Rhiza.
 

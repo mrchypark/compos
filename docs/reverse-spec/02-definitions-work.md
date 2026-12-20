@@ -246,15 +246,15 @@ connector/native는 outbox에 입력, 고정 Function 정의에서 선택한 han
 
 ### 6.2 외부 결과 환원과 멱등성
 
-Conductor callback은 workspace와 execution request를 기존 요청 fact에 연결하고 adapter evidence를 저장한다. 필수 필드는 `callback_id`, `workspace_id`, `execution_request_id`, `execution_id`, `provider_key`, `provider_run_ref`, `handler_version`, `runtime_status`, 양의 `attempt_count`, RFC3339 `occurred_at`이다. `result`, `error_class`, `error_detail`, `task_id`, `workflow_instance_id`, `correlation_id`, `causation_id`는 구조체에 있는 추가 필드다. callback token 미설정은 503, bearer 불일치는 401이다. handler identity와 원래 요청의 연결을 검증하며 agent 결과와 Function 결과를 구분한다. [수신 형식](../../internal/server/conductor.go#L38)
+Executor callback은 workspace와 execution request를 기존 요청 fact에 연결하고 adapter evidence를 저장한다. 필수 필드는 `callback_id`, `workspace_id`, `execution_request_id`, `execution_id`, `provider_key`, `provider_run_ref`, `handler_version`, `runtime_status`, 양의 `attempt_count`, RFC3339 `occurred_at`이다. `result`, `error_class`, `error_detail`, `task_id`, `workflow_instance_id`, `correlation_id`, `causation_id`는 구조체에 있는 추가 필드다. callback token 미설정은 503, bearer 불일치는 401이다. handler identity와 원래 요청의 연결을 검증하며 agent 결과와 Function 결과를 구분한다. [수신 형식](../../internal/server/executor.go#L38)
 
-callback reducer는 결정적인 내부 command ID와 `conductor:<callback_id>` 멱등키, `adapter_reducer` causation을 사용한다. callback HTTP의 허용 상태는 `succeeded|failed|cancelled`뿐이다. queued/running/retry_wait/timed_out 상태를 이 callback에 직접 보낼 수 없다. 외부 전송 ACK에서 허용하는 실행 상태 집합과도 다르다. `failed`·`cancelled`는 `result` 생략 또는 null을 허용하며 빈 output 객체와 기존 오류 정보를 유지한다. `succeeded`에서 생략·null이거나, 상태와 무관하게 null이 아닌 result를 객체로 해석할 수 없으면 `failed`와 `output_contract_mismatch`로 환원한다. [result 처리 분기](../../internal/server/conductor.go#L218)
+callback reducer는 결정적인 내부 command ID와 `executor:<callback_id>` 멱등키, `adapter_reducer` causation을 사용한다. callback HTTP의 허용 상태는 `succeeded|failed|cancelled`뿐이다. queued/running/retry_wait/timed_out 상태를 이 callback에 직접 보낼 수 없다. 외부 전송 ACK에서 허용하는 실행 상태 집합과도 다르다. `failed`·`cancelled`는 `result` 생략 또는 null을 허용하며 빈 output 객체와 기존 오류 정보를 유지한다. `succeeded`에서 생략·null이거나, 상태와 무관하게 null이 아닌 result를 객체로 해석할 수 없으면 `failed`와 `output_contract_mismatch`로 환원한다. [result 처리 분기](../../internal/server/executor.go#L218)
 
 Kernel은 열린 Work, 미종료 invocation, 고정 handler, `adapter_inbound_event_id=callback_id`와 아직 appended인 evidence를 확인한다. 성공 output의 스키마가 맞지 않으면 실패 상태와 `output_schema_mismatch`로 정규화한다. Function emits의 payload 검증 실패는 `event_schema_mismatch`로 환원한다. evidence의 `reduced` 전환과 Journal 결과 기록은 내부 command의 커밋에 묶인다. 새 수신 성공 응답은 202, 기존 callback의 동일 재수신은 200이며, 다른 내용으로 callback ID를 재사용하면 409다.
 
 이미 처리된 callback의 동일 입력·동등한 terminal 결과는 수신/수렴 경로에서 중복으로 처리할 수 있지만, 다른 내용의 재사용은 충돌이다. Kernel 결과 command만 보면 이미 terminal인 invocation의 새 결과는 거부한다. 전송 ACK, callback 중복 처리, command 멱등성, invocation terminal 검사는 서로 다른 경계다.
 
-근거: [수신](../../internal/server/conductor.go#L61), [환원·상태 정규화](../../internal/server/conductor.go#L200), [동등 결과 수렴](../../internal/server/conductor.go#L264), [Function 결과](../../internal/kernel/work.go#L1460), [Agent 결과](../../internal/kernel/work.go#L1586).
+근거: [수신](../../internal/server/executor.go#L61), [환원·상태 정규화](../../internal/server/executor.go#L200), [동등 결과 수렴](../../internal/server/executor.go#L264), [Function 결과](../../internal/kernel/work.go#L1460), [Agent 결과](../../internal/kernel/work.go#L1586).
 
 ### 6.3 성공·실패가 Work에 미치는 영향
 
@@ -330,7 +330,7 @@ SQLite는 트랜잭션 안에서 상태·ledger·효과·Journal을 묶는다. R
 | context root·보호 필드·생성 sequence | [context](../../internal/kernel/work_context_test.go#L13), [보호 필드](../../internal/kernel/work_bindings_test.go#L39), [sequence](../../internal/kernel/work_sequences_test.go#L38) |
 | Workflow replay·분기·병렬 join·반복 invocation | [replay](../../internal/server/workflow_test.go#L16), [병렬](../../internal/server/workflow_test.go#L86), [route 격리](../../internal/server/workflow_test.go#L389) |
 | route 고정 스키마·현재 제출자·실행 순환 거부 | [고정 route 계약](../../internal/server/workflow_test.go#L210), [순환](../../internal/server/workflow_test.go#L467) |
-| Agent 배정·결과 제출, 외부 callback 인증·중복 | [Agent](../../internal/server/agent_test.go#L12), [callback](../../internal/server/conductor_test.go#L343), [정규화 결과 수렴](../../internal/server/conductor_test.go#L578) |
+| Agent 배정·결과 제출, 외부 callback 인증·중복 | [Agent](../../internal/server/agent_test.go#L12), [callback](../../internal/server/executor_test.go#L343), [정규화 결과 수렴](../../internal/server/executor_test.go#L578) |
 | credential pin·terminal Work·statement 한도 | [credential](../../internal/kernel/credential_binding_test.go#L13), [terminal](../../internal/kernel/workflow_terminal_test.go#L14), [batch 한도](../../internal/kernel/rhiza_batch_limit_test.go#L13) |
 | Event 입력 검증·일반 Ontology 보존 | [Event](../../internal/kernel/semantic_test.go#L12), [Knowledge 제거 경계](../../internal/kernel/semantic_test.go#L40) |
 
@@ -342,7 +342,7 @@ SQLite는 트랜잭션 안에서 상태·ledger·효과·Journal을 묶는다. R
 4. constraints와 Agent policy 객체의 의미 실행, 외부 timeout/retry·credential 보관·실제 도구 실행은 저장·형식 검증만으로 보장되지 않는다.
 5. 공개 registry에서 숨긴 command와 HTTP에서 명시적으로 차단한 command 집합은 다르다. `work.record_deadline`과 causation 신뢰 경계를 완전한 내부 인증으로 일반화하지 않는다.
 6. spec revision의 단조 증가·연속 번호는 현재 보장하지 않는다. 새 revision 발행이 기존 실행을 최신 정의로 재연결하지도 않는다.
-7. Journal replay로 외부 부수 효과 전체를 복구하거나 전역 exactly-once를 보장한다는 실행 증거는 이 문서에 없다. 실제 Conductor, 분산 Rhiza 장애, 운영 재시작·장시간 경쟁·성능 시험도 수행하지 않았다.
+7. Journal replay로 외부 부수 효과 전체를 복구하거나 전역 exactly-once를 보장한다는 실행 증거는 이 문서에 없다. 실제 Executor, 분산 Rhiza 장애, 운영 재시작·장시간 경쟁·성능 시험도 수행하지 않았다.
 8. Knowledge 전용 command·조회·graph worker는 현재 범위에 없다. 공유 Journal의 역사적 kind가 남아 있다는 사실을 활성 Knowledge 기능으로 해석하지 않는다.
 
 ## 10. 소스 지도
@@ -353,7 +353,7 @@ SQLite는 트랜잭션 안에서 상태·ledger·효과·Journal을 묶는다. R
 | 정의·참조·Work·Function·Agent·완료 | [work.go](../../internal/kernel/work.go#L27), [rhiza_spec.go](../../internal/kernel/rhiza_spec.go#L11), [rhiza_work.go](../../internal/kernel/rhiza_work.go#L1), [rhiza_runtime.go](../../internal/kernel/rhiza_runtime.go#L1) |
 | 제한된 스키마 언어 | [schema.go](../../internal/kernel/schema.go#L40) |
 | binding·원자 제출·새 참조·오류 주소 | [work_bindings.go](../../internal/kernel/work_bindings.go#L15), [work_changes.go](../../internal/kernel/work_changes.go#L33), [work_references.go](../../internal/kernel/work_references.go#L35), [work_change_errors.go](../../internal/kernel/work_change_errors.go#L11) |
-| replay 진행·외부 결과 환원 | [workflow.go](../../internal/server/workflow.go#L121), [conductor.go](../../internal/server/conductor.go#L61) |
+| replay 진행·외부 결과 환원 | [workflow.go](../../internal/server/workflow.go#L121), [executor.go](../../internal/server/executor.go#L61) |
 | 공개 route·조회·HTTP 오류 | [server.go](../../internal/server/server.go#L79), [definition_reads.go](../../internal/server/definition_reads.go#L13), [semantic.go](../../internal/server/semantic.go#L10) |
 | 영속성·불변성 | [spec DDL](../../internal/store/schema.sql#L328), [command/Journal DDL](../../internal/store/schema.sql#L351), [트랜잭션](../../internal/store/tx.go#L29) |
 

@@ -460,7 +460,7 @@ func TestKernelRhizaExternalFunctionAndAgentCallbacks(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := int64(1)
-	if err := s.ApplyStatements(ctx, "rhz-ext-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_ext", "wks_1", "conductor", "cb_ext", "sha256:" + strings.Repeat("0", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
+	if err := s.ApplyStatements(ctx, "rhz-ext-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_ext", "wks_1", "executor", "cb_ext", "sha256:" + strings.Repeat("0", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
 		t.Fatal(err)
 	}
 	result := command("rhz_ext_result", "rhz_ext_result_i", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": invocationID, "callback_id": "cb_ext", "adapter_inbound_event_id": "cb_ext", "execution_id": "exec_ext", "provider_key": "connector.invoke", "provider_run_ref": "run_ext", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"ok": true}})
@@ -470,7 +470,7 @@ func TestKernelRhizaExternalFunctionAndAgentCallbacks(t *testing.T) {
 	if err := s.ReadRow(ctx, store.ReadLinearizable, `SELECT status FROM adapter_inbound_events WHERE inbound_event_id='cb_ext'`).Scan(&evidenceStatus); err != nil || evidenceStatus != "reduced" {
 		t.Fatalf("evidence=%q err=%v", evidenceStatus, err)
 	}
-	if err := s.ApplyStatements(ctx, "rhz-ext-late-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_ext_late", "wks_1", "conductor", "cb_ext_late", "sha256:" + strings.Repeat("2", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
+	if err := s.ApplyStatements(ctx, "rhz-ext-late-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_ext_late", "wks_1", "executor", "cb_ext_late", "sha256:" + strings.Repeat("2", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
 		t.Fatal(err)
 	}
 	lateResult := command("rhz_ext_late_result", "rhz_ext_late_result_i", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": invocationID, "callback_id": "cb_ext_late", "adapter_inbound_event_id": "cb_ext_late", "execution_id": "exec_ext_late", "provider_key": "connector.invoke", "provider_run_ref": "run_ext_late", "handler_version": "1", "attempt_count": 2, "runtime_status": "succeeded", "output": map[string]any{"ok": true}})
@@ -486,13 +486,13 @@ func TestKernelRhizaExternalFunctionAndAgentCallbacks(t *testing.T) {
 	if err := s.ReadRow(ctx, store.ReadLinearizable, `SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='agent.requested'`, routeAgent.CommandID).Scan(&agentInvocation); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyStatements(ctx, "rhz-agent-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_agent", "wks_1", "conductor", "cb_agent", "sha256:" + strings.Repeat("1", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
+	if err := s.ApplyStatements(ctx, "rhz-agent-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_agent", "wks_1", "executor", "cb_agent", "sha256:" + strings.Repeat("1", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
 		t.Fatal(err)
 	}
 	agentResult := command("rhz_agent_result", "rhz_agent_result_i", "agent.record_result", "work_stream", &workID, map[string]any{"invocation_id": agentInvocation, "callback_id": "cb_agent", "adapter_inbound_event_id": "cb_agent", "execution_id": "exec_agent", "provider_key": "agent.run", "provider_run_ref": "run_agent", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"done": true}})
 	agentResult.Causation.Source = "adapter_reducer"
 	execute(t, executor, "dev", agentResult)
-	if err := s.ApplyStatements(ctx, "rhz-agent-late-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_agent_late", "wks_1", "conductor", "cb_agent_late", "sha256:" + strings.Repeat("3", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
+	if err := s.ApplyStatements(ctx, "rhz-agent-late-evidence", []rhiza.SQLStatement{{SQL: `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, Args: []any{"ain_agent_late", "wks_1", "executor", "cb_agent_late", "sha256:" + strings.Repeat("3", 64), `{}`, "2026-01-01T00:00:00Z"}, ExpectedRowsAffected: &one}}); err != nil {
 		t.Fatal(err)
 	}
 	lateAgentResult := command("rhz_agent_late_result", "rhz_agent_late_result_i", "agent.record_result", "work_stream", &workID, map[string]any{"invocation_id": agentInvocation, "callback_id": "cb_agent_late", "adapter_inbound_event_id": "cb_agent_late", "execution_id": "exec_agent_late", "provider_key": "agent.run", "provider_run_ref": "run_agent_late", "handler_version": "1", "attempt_count": 2, "runtime_status": "succeeded", "output": map[string]any{"done": true}})

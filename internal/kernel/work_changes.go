@@ -516,7 +516,7 @@ func appendRhizaSecondaryEffect(statements []rhiza.SQLStatement, parent Command,
 	}
 	statements = append(statements,
 		rhiza.SQLStatement{SQL: `INSERT INTO activities VALUES(?,?,?,?,?,?,?,?)`, Args: []any{newID("act"), parent.WorkspaceID, parent.CommandID, eff.aggregate.Type, eff.aggregate.ID, eff.event, payload, ts}, ExpectedRowsAffected: &one},
-		rhiza.SQLStatement{SQL: `INSERT INTO outbox_events VALUES(?,?,?,?,?,'pending',?,?)`, Args: []any{newID("evt"), parent.WorkspaceID, parent.CommandID, outboxEvent, outboxPayload, ts, ts}, ExpectedRowsAffected: &one},
+		rhiza.SQLStatement{SQL: `INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending',?,?)`, Args: []any{newID("evt"), parent.WorkspaceID, parent.CommandID, outboxEvent, outboxPayload, ts, ts}, ExpectedRowsAffected: &one},
 		rhiza.SQLStatement{SQL: `INSERT INTO projection_events(id,workspace_id,command_id,projection_sequence,aggregate_type,aggregate_id,aggregate_version,payload_hash,payload_json,created_at) VALUES(?,?,?,? + ` + strconv.Itoa(offset) + `,?,?,?,?,?,?)`, Args: []any{newID("prj"), parent.WorkspaceID, parent.CommandID, nil, eff.aggregate.Type, eff.aggregate.ID, eff.aggregate.Version, digestJSON([]byte(payload)), payload, ts}, ExpectedRowsAffected: &one, OutputRefs: []rhiza.SQLStatementOutputRef{{ArgIndex: 3, StatementIndex: sequenceStatement, ColumnName: "projection_sequence"}}},
 	)
 	return statements

@@ -23,11 +23,11 @@ they are not migrated or rewritten. The original effective causation includes
 headers applied at submission: a mismatch resolves to `unknown`. Typed object
 routes construct an envelope on the server and their result is `unknown` via
 the command endpoint, even if a caller reconstructs a plausible envelope.
-Conductor callback intent and result digests also use a separate v2 hash;
+Executor callback intent and result digests also use a separate v2 hash;
 legacy callback hashes are unresolved, not proof of a matching result.
 
 This covers result lookup only for kernel commands and workspace creation.
-Adapter, conductor, reactive, schema migration, and other writes are not covered
+Adapter, executor, reactive, schema migration, and other writes are not covered
 by this result contract; outbox delivery and external effects are not exactly
 once. Managed startup is disabled by default; the explicit
 `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true` override is for isolated tests

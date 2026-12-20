@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	SchemaIdentity = "compos-go-sqlite-authless-v7"
+	SchemaIdentity = "compos-go-sqlite-authless-v8"
 )
 
 //go:embed schema.sql

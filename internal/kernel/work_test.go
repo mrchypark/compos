@@ -293,7 +293,7 @@ func TestKernelFunctionObjectUpdateUsesPinnedWorkObject(t *testing.T) {
 	}
 }
 
-func TestExternalFunctionBindingsEmitPinnedConductorRequests(t *testing.T) {
+func TestExternalFunctionBindingsEmitPinnedExecutorRequests(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
 	if err != nil {
@@ -349,7 +349,7 @@ func TestExternalFunctionBindingsEmitPinnedConductorRequests(t *testing.T) {
 	if connectorReceipt.Aggregate.ID != workID || connectorReceipt.Aggregate.Version != 3 {
 		t.Fatalf("connector receipt=%+v", connectorReceipt.Aggregate)
 	}
-	assertConductorOutbox(t, s.DB(), connectorInvoke.CommandID, "connector.invoke", "connector", "connector.invoke", "1", "gmail.messages.send")
+	assertExecutorOutbox(t, s.DB(), connectorInvoke.CommandID, "connector.invoke", "connector", "connector.invoke", "1", "gmail.messages.send")
 
 	native := execute(t, executor, "dev", command("cmd_native_spec", "idem_native_spec", "spec.publish", "spec_revision", nil, map[string]any{
 		"family_id": "message.render", "revision": 1, "kind": "function",
@@ -365,15 +365,15 @@ func TestExternalFunctionBindingsEmitPinnedConductorRequests(t *testing.T) {
 	if nativeReceipt.Aggregate.ID != workID || nativeReceipt.Aggregate.Version != 4 {
 		t.Fatalf("native receipt=%+v", nativeReceipt.Aggregate)
 	}
-	assertConductorOutbox(t, s.DB(), nativeInvoke.CommandID, "message.render", "native", "message.render", "2", "render")
+	assertExecutorOutbox(t, s.DB(), nativeInvoke.CommandID, "message.render", "native", "message.render", "2", "render")
 	var connectorInvocation string
 	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, connectorInvoke.CommandID).Scan(&connectorInvocation); err != nil {
 		t.Fatal(err)
 	}
-	result := command("cmd_connector_result", "conductor:cb_connector", "function.record_result", "work_stream", &workID, map[string]any{
+	result := command("cmd_connector_result", "executor:cb_connector", "function.record_result", "work_stream", &workID, map[string]any{
 		"invocation_id": connectorInvocation, "callback_id": "cb_connector", "adapter_inbound_event_id": "cb_connector", "execution_id": "exec_connector", "provider_key": "connector.invoke", "provider_run_ref": "exec_connector", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": "msg_1"},
 	})
-	insertConductorEvidence(t, s.DB(), "cb_connector", now)
+	insertExecutorEvidence(t, s.DB(), "cb_connector", now)
 	result.Causation.Source = "adapter_reducer"
 	resultReceipt := execute(t, executor, "dev", result)
 	if resultReceipt.Aggregate.Version != 6 || execute(t, executor, "dev", result).Outcome != "duplicate" {
@@ -400,8 +400,8 @@ func TestExternalFunctionBindingsEmitPinnedConductorRequests(t *testing.T) {
 	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, badEventInvoke.CommandID).Scan(&badInvocation); err != nil {
 		t.Fatal(err)
 	}
-	badResult := command("cmd_connector_bad_result", "conductor:cb_bad_event", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": badInvocation, "callback_id": "cb_bad_event", "adapter_inbound_event_id": "cb_bad_event", "execution_id": "exec_bad_event", "provider_key": "connector.invoke", "provider_run_ref": "exec_bad_event", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": 7}})
-	insertConductorEvidence(t, s.DB(), "cb_bad_event", now)
+	badResult := command("cmd_connector_bad_result", "executor:cb_bad_event", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": badInvocation, "callback_id": "cb_bad_event", "adapter_inbound_event_id": "cb_bad_event", "execution_id": "exec_bad_event", "provider_key": "connector.invoke", "provider_run_ref": "exec_bad_event", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": 7}})
+	insertExecutorEvidence(t, s.DB(), "cb_bad_event", now)
 	badResult.Causation.Source = "adapter_reducer"
 	execute(t, executor, "dev", badResult)
 	var failed int
@@ -421,8 +421,8 @@ func TestExternalFunctionBindingsEmitPinnedConductorRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	execute(t, executor, "dev", command("cmd_cancel_before_function_result", "idem_cancel_before_function_result", "work.cancel", "work_stream", &workID, map[string]any{"reason": "no longer needed"}))
-	lateResult := command("cmd_connector_late_result", "conductor:cb_late_function", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": lateInvocation, "callback_id": "cb_late_function", "adapter_inbound_event_id": "cb_late_function", "execution_id": "exec_late_function", "provider_key": "connector.invoke", "provider_run_ref": "exec_late_function", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": "too_late"}})
-	insertConductorEvidence(t, s.DB(), "cb_late_function", now)
+	lateResult := command("cmd_connector_late_result", "executor:cb_late_function", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": lateInvocation, "callback_id": "cb_late_function", "adapter_inbound_event_id": "cb_late_function", "execution_id": "exec_late_function", "provider_key": "connector.invoke", "provider_run_ref": "exec_late_function", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": "too_late"}})
+	insertExecutorEvidence(t, s.DB(), "cb_late_function", now)
 	lateResult.Causation.Source = "adapter_reducer"
 	if _, err := executor.Execute(ctx, "dev", lateResult); err == nil || !strings.Contains(err.Error(), "already terminal") {
 		t.Fatalf("late Function callback was accepted: %v", err)
@@ -450,7 +450,7 @@ func taskSpec(name, goal, state string) map[string]any {
 	}
 }
 
-func assertConductorOutbox(t *testing.T, db *sql.DB, commandID, eventType, bindingKind, handler, version, operation string) {
+func assertExecutorOutbox(t *testing.T, db *sql.DB, commandID, eventType, bindingKind, handler, version, operation string) {
 	t.Helper()
 	var gotEvent, payload string
 	if err := db.QueryRow(`SELECT event_type,payload_json FROM outbox_events WHERE command_id=?`, commandID).Scan(&gotEvent, &payload); err != nil {
@@ -465,11 +465,11 @@ func assertConductorOutbox(t *testing.T, db *sql.DB, commandID, eventType, bindi
 	}
 	compos, _ := data["_compos"].(map[string]any)
 	if compos["handler_key"] != handler || compos["handler_version"] != version || compos["operation"] != operation {
-		t.Fatalf("conductor context=%v", compos)
+		t.Fatalf("executor context=%v", compos)
 	}
 	actor, _ := compos["actor"].(map[string]any)
 	if actor["type"] != "user" || actor["id"] != "dev" {
-		t.Fatalf("conductor actor=%v", actor)
+		t.Fatalf("executor actor=%v", actor)
 	}
 	var journalPayload string
 	if err := db.QueryRow(`SELECT payload_json FROM journal_records WHERE command_id=? AND kind='function.requested'`, commandID).Scan(&journalPayload); err != nil {
@@ -484,9 +484,9 @@ func assertConductorOutbox(t *testing.T, db *sql.DB, commandID, eventType, bindi
 	}
 }
 
-func insertConductorEvidence(t *testing.T, db *sql.DB, callbackID, now string) {
+func insertExecutorEvidence(t *testing.T, db *sql.DB, callbackID, now string) {
 	t.Helper()
-	if _, err := db.Exec(`INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+callbackID, "wks_1", "conductor", callbackID, "sha256:"+strings.Repeat("0", 64), `{}`, now); err != nil {
+	if _, err := db.Exec(`INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+callbackID, "wks_1", "executor", callbackID, "sha256:"+strings.Repeat("0", 64), `{}`, now); err != nil {
 		t.Fatal(err)
 	}
 }

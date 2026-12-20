@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,9 +19,9 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-func TestConductorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
+func TestExecutorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
 	received := make(chan map[string]any, 1)
-	conductor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	executor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/events" || r.Header.Get("Authorization") != "Bearer secret" {
 			t.Errorf("request path=%s authorization=%q", r.URL.Path, r.Header.Get("Authorization"))
 		}
@@ -29,13 +32,13 @@ func TestConductorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
 		received <- body
 		w.WriteHeader(http.StatusAccepted)
 		encoded, _ := json.Marshal(body["events"])
-		var events []conductorOutboxEvent
+		var events []executorOutboxEvent
 		if err := json.Unmarshal(encoded, &events); err != nil {
 			t.Error(err)
 		}
-		_ = json.NewEncoder(w).Encode(conductorAcceptedResponse(t, events, "queued"))
+		_ = json.NewEncoder(w).Encode(executorAcceptedResponse(t, events, "queued"))
 	}))
-	defer conductor.Close()
+	defer executor.Close()
 
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
@@ -55,19 +58,19 @@ func TestConductorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
 		}
 	}
 	executionPayload := `{"recipient":"ops@example.com","_compos":{"workspace_id":"wks_1","execution_request_id":"inv_1","handler_key":"connector.invoke","handler_version":"1","operation":"gmail.messages.send","actor":{"type":"user","id":"dev"}}}`
-	if _, err := db.DB().Exec(`INSERT INTO outbox_events VALUES('evt_external','wks_1','cmd_external','connector.invoke',?,'pending',?,?)`, executionPayload, now, now); err != nil {
+	if _, err := db.DB().Exec(`INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES('evt_external','wks_1','cmd_external','connector.invoke',?,'pending',?,?)`, executionPayload, now, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().Exec(`INSERT INTO outbox_events VALUES('evt_generic','wks_1','cmd_generic','object.updated','{}','pending',?,?)`, now, now); err != nil {
+	if _, err := db.DB().Exec(`INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES('evt_generic','wks_1','cmd_generic','object.updated','{}','pending',?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 
 	server := newTestServer(db)
-	if err := server.EnableConductor(conductor.URL, "secret"); err != nil {
+	if err := server.EnableExecutor(executor.URL, "secret"); err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	server.wakeConductor()
+	server.wakeExecutor()
 	select {
 	case body := <-received:
 		events, _ := body["events"].([]any)
@@ -79,7 +82,7 @@ func TestConductorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
 			t.Fatalf("event=%v", event)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("conductor request was not delivered")
+		t.Fatal("executor request was not delivered")
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -104,15 +107,15 @@ func TestConductorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
 	}
 }
 
-func TestConductorOutboxRequiresMatchingAcknowledgements(t *testing.T) {
+func TestExecutorOutboxRequiresMatchingAcknowledgements(t *testing.T) {
 	for _, mode := range []string{"malformed", "missing", "foreign", "wrong-event", "empty-event", "null-event", "missing-execution", "rejected", "duplicate", "unknown", "trailing", "junk", "oversized"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			var requests []string
 			responseMode := mode
-			conductor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			executor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload struct {
-					Events []conductorOutboxEvent `json:"events"`
+					Events []executorOutboxEvent `json:"events"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 					t.Error(err)
@@ -139,7 +142,7 @@ func TestConductorOutboxRequiresMatchingAcknowledgements(t *testing.T) {
 				case "null-event":
 					_, _ = w.Write([]byte(`{"accepted":true,"events":[{"event_id":null,"execution_id":"exec_1","execution_request_id":"inv_1","status":"queued"}]}`))
 				case "wrong-event", "missing-execution", "rejected":
-					ack := conductorAcceptedResponse(t, payload.Events, "queued")
+					ack := executorAcceptedResponse(t, payload.Events, "queued")
 					if responseMode == "wrong-event" {
 						ack["events"].([]map[string]string)[0]["event_id"] = "other"
 					} else if responseMode == "missing-execution" {
@@ -149,25 +152,25 @@ func TestConductorOutboxRequiresMatchingAcknowledgements(t *testing.T) {
 					}
 					_ = json.NewEncoder(w).Encode(ack)
 				case "duplicate":
-					ack := conductorAcceptedResponse(t, payload.Events, "queued")
+					ack := executorAcceptedResponse(t, payload.Events, "queued")
 					ack["events"] = append(ack["events"].([]map[string]string), ack["events"].([]map[string]string)[0])
 					_ = json.NewEncoder(w).Encode(ack)
 				case "unknown":
-					_ = json.NewEncoder(w).Encode(conductorAcceptedResponse(t, payload.Events, "unknown"))
+					_ = json.NewEncoder(w).Encode(executorAcceptedResponse(t, payload.Events, "unknown"))
 				case "trailing":
-					_ = json.NewEncoder(w).Encode(conductorAcceptedResponse(t, payload.Events, "queued"))
+					_ = json.NewEncoder(w).Encode(executorAcceptedResponse(t, payload.Events, "queued"))
 					_, _ = w.Write([]byte(`{}`))
 				case "junk":
-					_ = json.NewEncoder(w).Encode(conductorAcceptedResponse(t, payload.Events, "queued"))
+					_ = json.NewEncoder(w).Encode(executorAcceptedResponse(t, payload.Events, "queued"))
 					_, _ = w.Write([]byte(`junk`))
 				case "oversized":
-					_ = json.NewEncoder(w).Encode(conductorAcceptedResponse(t, payload.Events, "queued"))
+					_ = json.NewEncoder(w).Encode(executorAcceptedResponse(t, payload.Events, "queued"))
 					_, _ = w.Write([]byte(strings.Repeat(" ", 1<<20)))
 				default:
-					_ = json.NewEncoder(w).Encode(conductorAcceptedResponse(t, payload.Events, responseMode))
+					_ = json.NewEncoder(w).Encode(executorAcceptedResponse(t, payload.Events, responseMode))
 				}
 			}))
-			defer conductor.Close()
+			defer executor.Close()
 			db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
 			if err != nil {
 				t.Fatal(err)
@@ -181,24 +184,33 @@ func TestConductorOutboxRequiresMatchingAcknowledgements(t *testing.T) {
 			if _, err := db.DB().Exec(`INSERT INTO command_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, "cmd_1", "wks_1", "dev", "null", `{"type":"user","id":"dev"}`, hash, "idem_1", "function.invoke", `{"aggregate_type":"work_stream","aggregate_id":"wrk_1"}`, `[]`, `{"source":"api"}`, hash, `{}`, "applied", `{"command_id":"cmd_1","outcome":"applied"}`, now, now); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.DB().Exec(`INSERT INTO outbox_events VALUES('evt_1','wks_1','cmd_1','connector.invoke','{"_compos":{"execution_request_id":"inv_1"}}','pending',?,?)`, now, now); err != nil {
+			if _, err := db.DB().Exec(`INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES('evt_1','wks_1','cmd_1','connector.invoke','{"_compos":{"execution_request_id":"inv_1"}}','pending',?,?)`, now, now); err != nil {
 				t.Fatal(err)
 			}
 			server := newTestServer(db)
 			defer server.Close()
-			server.conductorURL, server.conductorClient = conductor.URL, conductor.Client()
-			if err := server.dispatchConductorOutbox(ctx); err == nil {
+			client, err := newHTTPExecutorClient(executor.URL, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.client = executor.Client()
+			server.executorClient = client
+			if err := server.dispatchExecutorOutbox(ctx); err == nil {
 				t.Fatal("expected acknowledgment error")
 			}
 			var status string
 			if err := db.DB().QueryRow(`SELECT status FROM outbox_events WHERE id='evt_1'`).Scan(&status); err != nil || status != "pending" {
 				t.Fatalf("status=%q err=%v", status, err)
 			}
+			// Simulate backoff elapsed before retrying.
+			if _, err := db.DB().Exec(`UPDATE outbox_events SET next_attempt_at=NULL WHERE id='evt_1'`); err != nil {
+				t.Fatal(err)
+			}
 			responseMode = "queued"
 			if mode == "unknown" {
 				responseMode = "succeeded"
 			}
-			if err := server.dispatchConductorOutbox(ctx); err != nil {
+			if err := server.dispatchExecutorOutbox(ctx); err != nil {
 				t.Fatal(err)
 			}
 			if err := db.DB().QueryRow(`SELECT status FROM outbox_events WHERE id='evt_1'`).Scan(&status); err != nil || status != "published" {
@@ -211,7 +223,7 @@ func TestConductorOutboxRequiresMatchingAcknowledgements(t *testing.T) {
 	}
 }
 
-func conductorAcceptedResponse(t *testing.T, events []conductorOutboxEvent, status string) map[string]any {
+func executorAcceptedResponse(t *testing.T, events []executorOutboxEvent, status string) map[string]any {
 	t.Helper()
 	acknowledgements := make([]map[string]string, len(events))
 	for i, event := range events {
@@ -228,30 +240,30 @@ func conductorAcceptedResponse(t *testing.T, events []conductorOutboxEvent, stat
 	return map[string]any{"accepted": true, "events": acknowledgements}
 }
 
-func TestConductorAcknowledgementAcceptsQueuedAndTerminalExecutionStates(t *testing.T) {
-	events := []conductorOutboxEvent{{ID: "evt_1", Data: json.RawMessage(`{"_compos":{"execution_request_id":"inv_1"}}`)}}
+func TestExecutorAcknowledgementAcceptsQueuedAndTerminalExecutionStates(t *testing.T) {
+	events := []executorOutboxEvent{{ID: "evt_1", Data: json.RawMessage(`{"_compos":{"execution_request_id":"inv_1"}}`)}}
 	for _, status := range []string{"queued", "running", "retry_wait", "succeeded", "failed", "timed_out", "cancelled"} {
 		t.Run(status, func(t *testing.T) {
-			body, err := json.Marshal(conductorAcceptedResponse(t, events, status))
+			body, err := json.Marshal(executorAcceptedResponse(t, events, status))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := validateConductorAcknowledgement(strings.NewReader(string(body)), events); err != nil {
+			if err := validateExecutorAcknowledgement(strings.NewReader(string(body)), events); err != nil {
 				t.Fatal(err)
 			}
-			ack := conductorAcceptedResponse(t, events, status)
+			ack := executorAcceptedResponse(t, events, status)
 			delete(ack["events"].([]map[string]string)[0], "event_id")
 			body, _ = json.Marshal(ack)
-			if err := validateConductorAcknowledgement(strings.NewReader(string(body)), events); err != nil {
+			if err := validateExecutorAcknowledgement(strings.NewReader(string(body)), events); err != nil {
 				t.Fatalf("optional event ID: %v", err)
 			}
 		})
 	}
 }
 
-func TestRhizaConductorOutboxDispatchIsBoundedAndDrains(t *testing.T) {
+func TestRhizaExecutorOutboxDispatchIsBoundedAndDrains(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "conductor-outbox-batch", NodeID: "n1", DataDir: t.TempDir()})
+	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-outbox-batch", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,26 +278,26 @@ func TestRhizaConductorOutboxDispatchIsBoundedAndDrains(t *testing.T) {
 		}
 		fixture = nil
 	}
-	apply("conductor-outbox-workspace")
+	apply("executor-outbox-workspace")
 	for i := range 65 {
 		id := fmt.Sprintf("%03d", i)
 		commandID, eventID := "cmd_"+id, "evt_"+id
 		fixture = append(fixture,
 			rhiza.SQLStatement{SQL: `INSERT INTO command_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, Args: []any{commandID, "wks_1", "dev", "null", `{"type":"user","id":"dev"}`, "sha256:" + strings.Repeat("0", 64), commandID, "function.invoke", `{"aggregate_type":"work_stream","aggregate_id":"wrk_1"}`, `[]`, `{"source":"api"}`, "sha256:" + strings.Repeat("1", 64), `{}`, "applied", `{"command_id":"` + commandID + `","outcome":"applied"}`, now, now}, ExpectedRowsAffected: &one},
-			rhiza.SQLStatement{SQL: `INSERT INTO outbox_events VALUES(?,?,?,?,?,'pending',?,?)`, Args: []any{eventID, "wks_1", commandID, "connector.invoke", `{"_compos":{"execution_request_id":"inv_` + id + `"}}`, now, now}, ExpectedRowsAffected: &one},
+			rhiza.SQLStatement{SQL: `INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES(?,?,?,?,?,'pending',?,?)`, Args: []any{eventID, "wks_1", commandID, "connector.invoke", `{"_compos":{"execution_request_id":"inv_` + id + `"}}`, now, now}, ExpectedRowsAffected: &one},
 		)
 		if len(fixture) == 64 {
-			apply("conductor-outbox-fixture-" + id)
+			apply("executor-outbox-fixture-" + id)
 		}
 	}
 	if len(fixture) > 0 {
-		apply("conductor-outbox-fixture-final")
+		apply("executor-outbox-fixture-final")
 	}
 
 	var batches [][]string
-	conductor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	executor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
-			Events []conductorOutboxEvent `json:"events"`
+			Events []executorOutboxEvent `json:"events"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
@@ -299,25 +311,25 @@ func TestRhizaConductorOutboxDispatchIsBoundedAndDrains(t *testing.T) {
 		}
 		batches = append(batches, ids)
 		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(conductorAcceptedResponse(t, payload.Events, "queued"))
+		_ = json.NewEncoder(w).Encode(executorAcceptedResponse(t, payload.Events, "queued"))
 	}))
-	defer conductor.Close()
+	defer executor.Close()
 
 	server := newTestServer(db)
 	defer server.Close()
-	server.conductorURL = conductor.URL
-	server.conductorClient = conductor.Client()
-	if err := server.dispatchConductorOutbox(ctx); err != nil {
+	client, err := newHTTPExecutorClient(executor.URL, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := server.dispatchConductorOutbox(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := server.dispatchConductorOutbox(ctx); err != nil {
-		t.Fatal(err)
+	client.client = executor.Client()
+	server.executorClient = client
+	for range 4 {
+		if err := server.dispatchExecutorOutbox(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if len(batches) != 2 || len(batches[0]) != 64 || len(batches[1]) != 1 {
+	if len(batches) != 3 || len(batches[0]) != 32 || len(batches[1]) != 32 || len(batches[2]) != 1 {
 		t.Fatalf("batches=%v", batches)
 	}
 	seen := map[string]bool{}
@@ -338,7 +350,7 @@ func TestRhizaConductorOutboxDispatchIsBoundedAndDrains(t *testing.T) {
 	}
 }
 
-func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing.T) {
+func TestExecutorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
 	if err != nil {
@@ -360,29 +372,29 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 	if _, err := db.DB().Exec(`INSERT INTO journal_records(id,workspace_id,stream_id,stream_sequence,kind,spec_revision_id,participant_kind,participant_id,principal_id,correlation_id,command_id,payload_json,created_at) VALUES('jnl_1','wks_1','wrk_1',1,'function.requested','spc_function','human','dev','dev','inv_1','cmd_invoke','{"binding_kind":"native","handler_key":"native.invoke","handler_version":"1"}',?)`, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().Exec(`INSERT INTO outbox_events VALUES('evt_invoke','wks_1','cmd_invoke','native.invoke','{"_compos":{"execution_request_id":"inv_1","handler_key":"native.invoke","handler_version":"1"}}','published',?,?)`, now, now); err != nil {
+	if _, err := db.DB().Exec(`INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES('evt_invoke','wks_1','cmd_invoke','native.invoke','{"_compos":{"execution_request_id":"inv_1","handler_key":"native.invoke","handler_version":"1"}}','published',?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.DB().Exec(`INSERT INTO journal_records(id,workspace_id,stream_id,stream_sequence,kind,spec_revision_id,participant_kind,participant_id,principal_id,correlation_id,command_id,payload_json,created_at) VALUES('jnl_recover','wks_1','wrk_1',2,'function.requested','spc_function','human','dev','dev','inv_recover','cmd_invoke','{"binding_kind":"native","handler_key":"native.invoke","handler_version":"1"}',?)`, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().Exec(`INSERT INTO outbox_events VALUES('evt_recover','wks_1','cmd_invoke','native.invoke','{"_compos":{"execution_request_id":"inv_recover","handler_key":"native.invoke","handler_version":"1"}}','published',?,?)`, now, now); err != nil {
+	if _, err := db.DB().Exec(`INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES('evt_recover','wks_1','cmd_invoke','native.invoke','{"_compos":{"execution_request_id":"inv_recover","handler_key":"native.invoke","handler_version":"1"}}','published',?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
-	recoverCallback := conductorCallback{CallbackID: "cb_recover", WorkspaceID: "wks_1", ExecutionRequestID: "inv_recover", ExecutionID: "exec_recover", ProviderKey: "native.invoke", ProviderRunRef: "exec_recover", HandlerVersion: "1", RuntimeStatus: "failed", AttemptCount: 1, Result: json.RawMessage(`{}`), OccurredAt: now}
+	recoverCallback := executorCallback{CallbackID: "cb_recover", WorkspaceID: "wks_1", ExecutionRequestID: "inv_recover", ExecutionID: "exec_recover", ProviderKey: "native.invoke", ProviderRunRef: "exec_recover", HandlerVersion: "1", RuntimeStatus: "failed", AttemptCount: 1, Result: json.RawMessage(`{}`), OccurredAt: now}
 	recoverPayload := canonical(recoverCallback)
-	if _, err := db.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_recover','wks_1','conductor','cb_recover',?,?,'appended',?)`, sha([]byte(recoverPayload)), recoverPayload, now); err != nil {
+	if _, err := db.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_recover','wks_1','executor','cb_recover',?,?,'appended',?)`, sha([]byte(recoverPayload)), recoverPayload, now); err != nil {
 		t.Fatal(err)
 	}
 
 	outbound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
 	defer outbound.Close()
 	server := newTestServer(db)
-	if err := server.EnableConductor(outbound.URL, "service-secret"); err != nil {
+	if err := server.EnableExecutor(outbound.URL, "service-secret"); err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	if err := server.reducePendingConductorCallbacks(ctx, &conductorCursor{}); err == nil || !strings.Contains(err.Error(), "commit_unknown") {
+	if err := server.reducePendingExecutorCallbacks(ctx, &executorCursor{}); err == nil || !strings.Contains(err.Error(), "commit_unknown") {
 		t.Fatalf("unresolved callback error=%v", err)
 	}
 	var pendingStatus string
@@ -390,7 +402,7 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 	if err := db.DB().QueryRow(`SELECT status FROM adapter_inbound_events WHERE inbound_event_id='cb_recover'`).Scan(&pendingStatus); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.DB().QueryRow(`SELECT COUNT(*) FROM command_ledger WHERE idempotency_key='conductor:cb_recover'`).Scan(&recoveredCommands); err != nil {
+	if err := db.DB().QueryRow(`SELECT COUNT(*) FROM command_ledger WHERE idempotency_key='executor:cb_recover'`).Scan(&recoveredCommands); err != nil {
 		t.Fatal(err)
 	}
 	if pendingStatus != "appended" || recoveredCommands != 0 {
@@ -417,7 +429,7 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 	if response := call(wrongIdentity); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "execution_identity_conflict") {
 		t.Fatalf("wrong identity status=%d body=%s", response.Code, response.Body.String())
 	}
-	if _, err := db.DB().Exec(`CREATE TRIGGER fail_conductor_inbound BEFORE INSERT ON adapter_inbound_events BEGIN SELECT RAISE(ABORT, 'forced insert failure'); END`); err != nil {
+	if _, err := db.DB().Exec(`CREATE TRIGGER fail_executor_inbound BEFORE INSERT ON adapter_inbound_events BEGIN SELECT RAISE(ABORT, 'forced insert failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	storageFailure := make(map[string]any, len(callback))
@@ -428,7 +440,7 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 	if response := call(storageFailure); response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), "idempotency_conflict") {
 		t.Fatalf("storage failure status=%d body=%s", response.Code, response.Body.String())
 	}
-	if _, err := db.DB().Exec(`DROP TRIGGER fail_conductor_inbound`); err != nil {
+	if _, err := db.DB().Exec(`DROP TRIGGER fail_executor_inbound`); err != nil {
 		t.Fatal(err)
 	}
 	if response := call(callback); response.Code != http.StatusAccepted {
@@ -481,7 +493,7 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 
 	var inbound, ledger, activities, outbox, projections, terminal int
 	for query, target := range map[string]*int{
-		`SELECT COUNT(*) FROM adapter_inbound_events WHERE workspace_id='wks_1' AND adapter_id='conductor'`: &inbound,
+		`SELECT COUNT(*) FROM adapter_inbound_events WHERE workspace_id='wks_1' AND adapter_id='executor'`: &inbound,
 		`SELECT COUNT(*) FROM command_ledger`:    &ledger,
 		`SELECT COUNT(*) FROM activities`:        &activities,
 		`SELECT COUNT(*) FROM outbox_events`:     &outbox,
@@ -501,9 +513,9 @@ func TestConductorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing
 	}
 }
 
-func TestRhizaConductorCallbackRejectsChangedReducedCallback(t *testing.T) {
+func TestRhizaExecutorCallbackRejectsChangedReducedCallback(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "conductor-callback-idempotency", NodeID: "n1", DataDir: t.TempDir()})
+	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-callback-idempotency", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,12 +523,12 @@ func TestRhizaConductorCallbackRejectsChangedReducedCallback(t *testing.T) {
 	now := "2026-01-01T00:00:00Z"
 	one := int64(1)
 	hash := "sha256:" + strings.Repeat("0", 64)
-	if err := db.ApplyStatements(ctx, "conductor-callback-fixture", []rhiza.SQLStatement{
+	if err := db.ApplyStatements(ctx, "executor-callback-fixture", []rhiza.SQLStatement{
 		{SQL: `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, Args: []any{now, now}, ExpectedRowsAffected: &one},
 		{SQL: `INSERT INTO command_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, Args: []any{"cmd_invoke", "wks_1", "dev", "null", `{"type":"user","id":"dev"}`, hash, "idem_invoke", "function.invoke", `{"aggregate_type":"work_stream","aggregate_id":"wrk_1"}`, `[]`, `{"source":"api","attempt_id":null,"event_id":null}`, hash, `{}`, "applied", `{"command_id":"cmd_invoke","outcome":"applied"}`, now, now}, ExpectedRowsAffected: &one},
 		{SQL: `INSERT INTO spec_revisions VALUES('spc_function','wks_1','test.function',1,'function','{}',?,?, 'dev')`, Args: []any{hash, now}, ExpectedRowsAffected: &one},
 		{SQL: `INSERT INTO journal_records(id,workspace_id,stream_id,stream_sequence,kind,spec_revision_id,participant_kind,participant_id,principal_id,correlation_id,command_id,payload_json,created_at) VALUES('jnl_1','wks_1','wrk_1',1,'function.requested','spc_function','human','dev','dev','inv_1','cmd_invoke','{"binding_kind":"native","handler_key":"native.invoke","handler_version":"1"}',?)`, Args: []any{now}, ExpectedRowsAffected: &one},
-		{SQL: `INSERT INTO outbox_events VALUES('evt_invoke','wks_1','cmd_invoke','native.invoke','{"_compos":{"execution_request_id":"inv_1","handler_key":"native.invoke","handler_version":"1"}}','published',?,?)`, Args: []any{now, now}, ExpectedRowsAffected: &one},
+		{SQL: `INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES('evt_invoke','wks_1','cmd_invoke','native.invoke','{"_compos":{"execution_request_id":"inv_1","handler_key":"native.invoke","handler_version":"1"}}','published',?,?)`, Args: []any{now, now}, ExpectedRowsAffected: &one},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +579,7 @@ func TestRhizaConductorCallbackRejectsChangedReducedCallback(t *testing.T) {
 		t.Fatalf("changed callback status=%d body=%s", response.Code, response.Body.String())
 	}
 	var inbound, terminal int
-	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM adapter_inbound_events WHERE workspace_id='wks_1' AND adapter_id='conductor' AND inbound_event_id='cb_exec_1'`).Scan(&inbound); err != nil {
+	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM adapter_inbound_events WHERE workspace_id='wks_1' AND adapter_id='executor' AND inbound_event_id='cb_exec_1'`).Scan(&inbound); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM journal_records WHERE kind='function.failed' AND correlation_id='inv_1'`).Scan(&terminal); err != nil {
@@ -578,11 +590,11 @@ func TestRhizaConductorCallbackRejectsChangedReducedCallback(t *testing.T) {
 	}
 }
 
-func TestConductorEquivalentInvalidResultConvergesAfterKernelNormalization(t *testing.T) {
+func TestExecutorEquivalentInvalidResultConvergesAfterKernelNormalization(t *testing.T) {
 	s, handler, execute := newWorkflowTestRuntime(t)
 	outbound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
 	defer outbound.Close()
-	if err := handler.EnableConductor(outbound.URL, "service-secret"); err != nil {
+	if err := handler.EnableExecutor(outbound.URL, "service-secret"); err != nil {
 		t.Fatal(err)
 	}
 	function := execute("cmd_normalized_function", "spec.publish", "spec_revision", nil, map[string]any{
@@ -647,7 +659,7 @@ func TestConductorEquivalentInvalidResultConvergesAfterKernelNormalization(t *te
 	}
 }
 
-func TestConductorComposConnectorReadsAreAuthenticatedAndWorkspaceScoped(t *testing.T) {
+func TestExecutorComposConnectorReadsAreAuthenticatedAndWorkspaceScoped(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
 	if err != nil {
@@ -675,14 +687,14 @@ func TestConductorComposConnectorReadsAreAuthenticatedAndWorkspaceScoped(t *test
 	}
 	outbound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
 	defer outbound.Close()
-	if err := server.EnableConductor(outbound.URL, "service-secret"); err != nil {
+	if err := server.EnableExecutor(outbound.URL, "service-secret"); err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
 
 	call := func(path, workspace string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("X-Conductor-Workspace-Id", workspace)
+		req.Header.Set("X-Compos-Workspace-Id", workspace)
 		recorder := httptest.NewRecorder()
 		server.ServeHTTP(recorder, req)
 		return recorder
@@ -705,5 +717,144 @@ func connectorCommand(id, commandType, aggregateType string, payload any) kernel
 		CommandID: id, IdempotencyKey: id, WorkspaceID: "wks_1", RequestedActor: &kernel.Actor{Type: "user", ID: "dev"},
 		CommandType: commandType, Target: kernel.Target{AggregateType: aggregateType}, Preconditions: []kernel.Precondition{}, Payload: raw,
 		Causation: kernel.Causation{Source: "api"},
+	}
+}
+
+type stubExecutorClient struct {
+	dispatch func(context.Context, []executorOutboxEvent) error
+}
+
+func (s stubExecutorClient) Dispatch(ctx context.Context, events []executorOutboxEvent) error {
+	return s.dispatch(ctx, events)
+}
+
+func seedOutboxEvent(t *testing.T, db *store.Store, id string) {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	hash := "sha256:" + strings.Repeat("0", 64)
+	if _, err := db.DB().Exec(`INSERT INTO workspaces(id,key,name,version,created_at,updated_at) VALUES('wks_1','wks-1','W',1,?,?) ON CONFLICT(id) DO NOTHING`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().Exec(`INSERT INTO command_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, "cmd_"+id, "wks_1", "local", "null", `{"type":"user","id":"local"}`, hash, "idem_"+id, "function.invoke", `{"aggregate_type":"work_stream","aggregate_id":"wrk_1"}`, `[]`, `{"source":"api"}`, hash, `{}`, "applied", `{"command_id":"cmd_`+id+`","outcome":"applied"}`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().Exec(`INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES(?,'wks_1',?,'connector.invoke',?,'pending',?,?)`, id, "cmd_"+id, `{"_compos":{"execution_request_id":"inv_`+id+`"}}`, now, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExecutorOutboxCompetingConsumersClaimOnce(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "test.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedOutboxEvent(t, db, "evt_race")
+
+	var mu sync.Mutex
+	dispatched := 0
+	s1 := newTestServer(db)
+	defer s1.Close()
+	s2 := newTestServer(db)
+	defer s2.Close()
+	stub := stubExecutorClient{dispatch: func(_ context.Context, events []executorOutboxEvent) error {
+		mu.Lock()
+		dispatched += len(events)
+		mu.Unlock()
+		return nil
+	}}
+	s1.executorClient, s1.executorLeaseOwner = stub, "node-a"
+	s2.executorClient, s2.executorLeaseOwner = stub, "node-b"
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = s1.dispatchExecutorOutbox(ctx) }()
+	go func() { defer wg.Done(); _ = s2.dispatchExecutorOutbox(ctx) }()
+	wg.Wait()
+
+	if dispatched != 1 {
+		t.Fatalf("expected exactly 1 dispatch across competing nodes, got %d", dispatched)
+	}
+	var status string
+	if err := db.DB().QueryRow(`SELECT status FROM outbox_events WHERE id='evt_race'`).Scan(&status); err != nil || status != "published" {
+		t.Fatalf("status=%q err=%v", status, err)
+	}
+}
+
+func TestExecutorOutboxReclaimsExpiredLease(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "test.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedOutboxEvent(t, db, "evt_stale")
+
+	past := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	if _, err := db.DB().Exec(`UPDATE outbox_events SET lease_owner='dead-node', lease_until=?, attempt_count=1 WHERE id='evt_stale'`, past); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestServer(db)
+	defer s.Close()
+	s.executorLeaseOwner = "live-node"
+	called := 0
+	s.executorClient = stubExecutorClient{dispatch: func(_ context.Context, events []executorOutboxEvent) error {
+		called += len(events)
+		return nil
+	}}
+	if err := s.dispatchExecutorOutbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 {
+		t.Fatalf("expected expired lease reclaim dispatch=1, got %d", called)
+	}
+	var status string
+	var attempts int
+	if err := db.DB().QueryRow(`SELECT status, attempt_count FROM outbox_events WHERE id='evt_stale'`).Scan(&status, &attempts); err != nil || status != "published" || attempts != 2 {
+		t.Fatalf("status=%q attempts=%d err=%v", status, attempts, err)
+	}
+}
+
+func TestExecutorOutboxBackoffAndQuarantine(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "test.sqlite")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedOutboxEvent(t, db, "evt_fail")
+
+	s := newTestServer(db)
+	defer s.Close()
+	s.executorLeaseOwner = "node-a"
+	s.executorClient = stubExecutorClient{dispatch: func(context.Context, []executorOutboxEvent) error {
+		return errors.New("boom")
+	}}
+
+	// First failure schedules backoff and keeps status pending.
+	if err := s.dispatchExecutorOutbox(ctx); err == nil {
+		t.Fatal("expected dispatch error")
+	}
+	var status string
+	var leaseOwner, nextAttempt sql.NullString
+	var attempts int
+	if err := db.DB().QueryRow(`SELECT status, lease_owner, next_attempt_at, attempt_count FROM outbox_events WHERE id='evt_fail'`).Scan(&status, &leaseOwner, &nextAttempt, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" || leaseOwner.Valid || !nextAttempt.Valid || attempts != 1 {
+		t.Fatalf("after 1st fail: status=%q owner=%v next=%v attempts=%d", status, leaseOwner, nextAttempt, attempts)
+	}
+
+	// Simulate reaching max attempts and failing again -> quarantined as failed.
+	if _, err := db.DB().Exec(`UPDATE outbox_events SET attempt_count=?, next_attempt_at=NULL WHERE id='evt_fail'`, executorMaxAttempts-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.dispatchExecutorOutbox(ctx); err == nil {
+		t.Fatal("expected dispatch error on final attempt")
+	}
+	if err := db.DB().QueryRow(`SELECT status, attempt_count FROM outbox_events WHERE id='evt_fail'`).Scan(&status, &attempts); err != nil || status != "failed" || attempts != executorMaxAttempts {
+		t.Fatalf("after max fail: status=%q attempts=%d err=%v", status, attempts, err)
 	}
 }

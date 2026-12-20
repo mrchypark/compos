@@ -232,7 +232,7 @@ func (s *Server) advanceWorkflowSteps(ctx context.Context, run workflowRun, step
 				if err := s.executeWorkflowCommand(ctx, run, state.principalID, stepID, "invoke", "function.invoke", payload, actor); err != nil {
 					return false, err
 				}
-				s.wakeConductor()
+				s.wakeExecutor()
 				kind, childOutput, terminal, err = s.functionTerminal(ctx, run.workspaceID, run.streamID, childInvocation)
 				if err != nil {
 					return false, err

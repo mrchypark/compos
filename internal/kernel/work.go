@@ -1421,7 +1421,7 @@ func requestExternalFunction(streamID string, workVersion int64, taskID, functio
 		"workspace_id": c.WorkspaceID, "execution_request_id": invocationID,
 		"handler_key": handlerKey, "handler_version": binding["handler_version"],
 		"operation": operation, "workflow_instance_id": streamID, "task_id": streamID,
-		"actor": map[string]any{"type": conductorActorType(actor.Type), "id": actor.ID},
+		"actor": map[string]any{"type": externalActorType(actor.Type), "id": actor.ID},
 	}
 	for _, name := range []string{"connection_id", "credential_revision", "timeout_seconds", "retry_policy"} {
 		if value, exists := binding[name]; exists {
@@ -1452,7 +1452,11 @@ func requestExternalFunction(streamID string, workVersion int64, taskID, functio
 	return eff, nil
 }
 
-func conductorActorType(kind string) string {
+// DefaultExecutorAdapter is the default adapter_id recorded for external
+// workflow/function executor callbacks in adapter_inbound_events.
+const DefaultExecutorAdapter = "executor"
+
+func externalActorType(kind string) string {
 	if kind == "human" {
 		return "user"
 	}
@@ -1580,12 +1584,12 @@ func recordFunctionResult(ctx context.Context, tx store.Tx, principal string, c 
 	}
 	eff := makeEffect(streamID, "work_stream", workVersion+int64(len(facts))-1, kind, payload)
 	eff.journal = facts
-	updated, err := tx.ExecContext(ctx, `UPDATE adapter_inbound_events SET status='reduced' WHERE workspace_id=? AND adapter_id='conductor' AND inbound_event_id=? AND status='appended'`, c.WorkspaceID, adapterEventID)
+	updated, err := tx.ExecContext(ctx, `UPDATE adapter_inbound_events SET status='reduced' WHERE workspace_id=? AND adapter_id=? AND inbound_event_id=? AND status='appended'`, c.WorkspaceID, DefaultExecutorAdapter, adapterEventID)
 	if err != nil {
 		return effect{}, err
 	}
 	if rows, err := updated.RowsAffected(); err != nil || rows != 1 {
-		return effect{}, reject("precondition_failed", "external result requires appended Conductor callback evidence")
+		return effect{}, reject("precondition_failed", "external result requires appended executor callback evidence")
 	}
 	return eff, nil
 }
@@ -1686,12 +1690,12 @@ func recordAgentResult(ctx context.Context, tx store.Tx, c Command, p map[string
 	}
 	eff := makeEffect(streamID, "work_stream", version+int64(len(facts))-1, kind, payload)
 	eff.journal = facts
-	updated, err := tx.ExecContext(ctx, `UPDATE adapter_inbound_events SET status='reduced' WHERE workspace_id=? AND adapter_id='conductor' AND inbound_event_id=? AND status='appended'`, c.WorkspaceID, adapterEventID)
+	updated, err := tx.ExecContext(ctx, `UPDATE adapter_inbound_events SET status='reduced' WHERE workspace_id=? AND adapter_id=? AND inbound_event_id=? AND status='appended'`, c.WorkspaceID, DefaultExecutorAdapter, adapterEventID)
 	if err != nil {
 		return effect{}, err
 	}
 	if rows, err := updated.RowsAffected(); err != nil || rows != 1 {
-		return effect{}, reject("precondition_failed", "external result requires appended Conductor callback evidence")
+		return effect{}, reject("precondition_failed", "external result requires appended executor callback evidence")
 	}
 	return eff, nil
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/mrchypark/compos/internal/store"
 )
 
-func TestConductorUnknownStaysPendingAndNeverResubmits(t *testing.T) {
+func TestExecutorUnknownStaysPendingAndNeverResubmits(t *testing.T) {
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
 	if err != nil {
@@ -24,26 +24,26 @@ func TestConductorUnknownStaysPendingAndNeverResubmits(t *testing.T) {
 	if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('w','w','W',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('a','w','conductor','cb','sha256:v2:x','{}','appended',?)`, now); err != nil {
+	if _, err := db.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('a','w','executor','cb','sha256:v2:x','{}','appended',?)`, now); err != nil {
 		t.Fatal(err)
 	}
 	h := newTestServer(db)
 	defer h.Close()
 	calls := 0
-	h.conductorExecute = func(context.Context, string, kernel.Command) (kernel.Receipt, error) {
+	h.executorExecute = func(context.Context, string, kernel.Command) (kernel.Receipt, error) {
 		calls++
 		return kernel.Receipt{}, &kernel.CommandError{Outcome: "commit_unknown", Retryable: false, Message: "uncertain"}
 	}
-	callback := conductorCallback{CallbackID: "cb", WorkspaceID: "w", ExecutionRequestID: "inv", RuntimeStatus: "failed", Result: json.RawMessage(`{}`)}
+	callback := executorCallback{CallbackID: "cb", WorkspaceID: "w", ExecutionRequestID: "inv", RuntimeStatus: "failed", Result: json.RawMessage(`{}`)}
 	w := httptest.NewRecorder()
-	if h.reduceConductorCallback(w, httptest.NewRequest("POST", "/", nil), callback, "stream", "dev", "function.requested") {
+	if h.reduceExecutorCallback(w, httptest.NewRequest("POST", "/", nil), callback, "stream", "dev", "function.requested") {
 		t.Fatal("unknown returned success")
 	}
 	if w.Code != 503 || !strings.Contains(w.Body.String(), `"commit_unknown"`) || !strings.Contains(w.Body.String(), `"retryable":false`) {
 		t.Fatalf("response=%d %s", w.Code, w.Body.String())
 	}
 	for range 2 {
-		if _, err := h.resolveConductorCallback(ctx, callback, "stream", "dev", "function.requested"); err == nil {
+		if _, err := h.resolveExecutorCallback(ctx, callback, "stream", "dev", "function.requested"); err == nil {
 			t.Fatal("missing ledger reported resolved")
 		}
 	}
@@ -66,7 +66,7 @@ func TestUncertainCommandOutcomesAreNotDefinitiveRejections(t *testing.T) {
 	}
 }
 
-func TestConductorPendingFairScan(t *testing.T) {
+func TestExecutorPendingFairScan(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
 	if err != nil {
@@ -85,20 +85,20 @@ func TestConductorPendingFairScan(t *testing.T) {
 		if i == 100 {
 			w = "b"
 		}
-		payload := canonical(conductorCallback{CallbackID: id, WorkspaceID: w, ExecutionRequestID: id})
-		if _, err := db.DB().Exec("INSERT INTO adapter_inbound_events VALUES(?,?,'conductor',?,'sha256:v2:x',?,'appended',?)", id, w, id, payload, now); err != nil {
+		payload := canonical(executorCallback{CallbackID: id, WorkspaceID: w, ExecutionRequestID: id})
+		if _, err := db.DB().Exec("INSERT INTO adapter_inbound_events VALUES(?,?,'executor',?,'sha256:v2:x',?,'appended',?)", id, w, id, payload, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	h := newTestServer(db)
 	defer h.Close()
-	h.conductorExecute = func(context.Context, string, kernel.Command) (kernel.Receipt, error) {
+	h.executorExecute = func(context.Context, string, kernel.Command) (kernel.Receipt, error) {
 		t.Fatal("resubmitted pending callback")
 		return kernel.Receipt{}, nil
 	}
-	var cursor conductorCursor
+	var cursor executorCursor
 	for i, want := range []int{100, 1, 100} {
-		err := h.reducePendingConductorCallbacks(ctx, &cursor)
+		err := h.reducePendingExecutorCallbacks(ctx, &cursor)
 		if err == nil || !strings.HasPrefix(err.Error(), fmt.Sprintf("%d unresolved callbacks:", want)) || !strings.Contains(err.Error(), "commit_unknown") {
 			t.Fatalf("pass %d: %v", i, err)
 		}

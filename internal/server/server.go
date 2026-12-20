@@ -26,13 +26,12 @@ type Server struct {
 	store                   *store.Store
 	kernel                  *kernel.Executor
 	mux                     *http.ServeMux
-	conductorURL            string
-	conductorToken          string
-	conductorClient         *http.Client
-	conductorWake           chan struct{}
-	conductorCancel         context.CancelFunc
-	conductorDone           chan struct{}
-	conductorExecute        func(context.Context, string, kernel.Command) (kernel.Receipt, error)
+	executorClient          ExecutorClient
+	executorLeaseOwner      string
+	executorWake            chan struct{}
+	executorCancel          context.CancelFunc
+	executorDone            chan struct{}
+	executorExecute         func(context.Context, string, kernel.Command) (kernel.Receipt, error)
 	reactiveExecute         func(context.Context, string, kernel.Command) (kernel.Receipt, error)
 	workflowWake            chan struct{}
 	workflowCancel          context.CancelFunc
@@ -45,6 +44,7 @@ type Server struct {
 func New(s *store.Store) *Server {
 	server := &Server{
 		store: s, kernel: kernel.NewStoreExecutor(s), mux: http.NewServeMux(),
+		executorLeaseOwner: "exec_" + uuid.NewString(),
 	}
 	server.routes()
 	server.enableWorkflowScheduler()
@@ -56,9 +56,9 @@ func (s *Server) Close() error {
 		s.workflowCancel()
 		<-s.workflowDone
 	}
-	if s.conductorCancel != nil {
-		s.conductorCancel()
-		<-s.conductorDone
+	if s.executorCancel != nil {
+		s.executorCancel()
+		<-s.executorDone
 	}
 	return nil
 }
@@ -95,9 +95,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/definitions/{revision_id}", s.readDefinition)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects/{object_id}/relations", s.listObjectRelations)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/adapter/inbound-events", s.appendAdapterEvent)
-	s.mux.HandleFunc("POST /internal/v1/callbacks", s.appendConductorCallback)
-	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/schema", s.conductorObjectSchema)
-	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/records/{record_id}", s.conductorObjectRecord)
+	s.mux.HandleFunc("POST /internal/v1/callbacks", s.appendExecutorCallback)
+	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/schema", s.executorObjectSchema)
+	s.mux.HandleFunc("GET /v1/connector/objects/{object_key}/records/{record_id}", s.executorObjectRecord)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects/{object_id}", s.readObject)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/objects", s.listObjects)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/objects", s.listTypedObjects)
@@ -335,7 +335,7 @@ func (s *Server) submitFixedCommand(w http.ResponseWriter, r *http.Request, comm
 		return
 	}
 	if c.CommandType == "function.invoke" {
-		s.wakeConductor()
+		s.wakeExecutor()
 	}
 	s.wakeWorkflow()
 	response := map[string]any{"command_id": receipt.CommandID, "outcome": receipt.Outcome, "aggregate": receipt.Aggregate, "projection": map[string]any{"workspace_id": receipt.WorkspaceID, "projection_sequence": receipt.ProjectionSequence}}

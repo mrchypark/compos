@@ -11,14 +11,14 @@ can bypass synchronization and lose writes that already received an ACK.
 Managed mode takes its policy from the [separate profile](../deploy/rhiza-managed/runtime.example.json),
 which explicitly sets `Storage.objstore_durability` to `async`.
 
-Only for a **new single writer**, from the first open, with Rhiza v0.48.5.
+Only for a **new single writer**, from the first open, with Rhiza v0.48.6.
 `RHIZA_LOCAL=true` selects direct `rhiza.Config.Local`; no peer address,
 membership, enrollment, managed identity or SQLite configuration. Never switch an
 existing non-Local store to Local or reopen a non-Local single voter on a blank
 disk. Managed three-replica replacement is not automatic generation DR.
 
 Keep archive compression and inline tails disabled for this path. Rhiza v0.40.0
-introduced both as opt-in for new clusters only, and v0.48.5 leaves them opt-in;
+introduced both as opt-in for new clusters only, and v0.48.6 leaves them opt-in;
 older readers cannot open the new format. Inline tails are unsupported for Local,
 managed, learners, reconfiguration, seal/fork and automatic archive GC. Rhiza
 v0.39.0 fixed learners are non-voting readers and do not replace the single Local
