@@ -858,3 +858,132 @@ func TestExecutorOutboxBackoffAndQuarantine(t *testing.T) {
 		t.Fatalf("after max fail: status=%q attempts=%d err=%v", status, attempts, err)
 	}
 }
+
+func seedRhizaOutboxEvent(t *testing.T, db *store.Store, id string) {
+	t.Helper()
+	ctx := t.Context()
+	one := int64(1)
+	now := executorTimestamp(time.Now().UTC())
+	hash := "sha256:" + strings.Repeat("0", 64)
+	if err := db.ApplyStatements(ctx, "seed-rhiza-outbox-"+id, []rhiza.SQLStatement{
+		{SQL: `INSERT INTO workspaces(id,key,name,version,created_at,updated_at) VALUES('wks_1','wks-1','W',1,?,?)`, Args: []any{now, now}, ExpectedRowsAffected: &one},
+		{SQL: `INSERT INTO command_ledger VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, Args: []any{"cmd_" + id, "wks_1", "local", "null", `{"type":"user","id":"local"}`, hash, "idem_" + id, "function.invoke", `{"aggregate_type":"work_stream","aggregate_id":"wrk_1"}`, `[]`, `{"source":"api"}`, hash, `{}`, "applied", `{"command_id":"cmd_` + id + `","outcome":"applied"}`, now, now}, ExpectedRowsAffected: &one},
+		{SQL: `INSERT INTO outbox_events(id,workspace_id,command_id,event_type,payload_json,status,created_at,updated_at) VALUES(?,'wks_1',?,'connector.invoke',?,'pending',?,?)`, Args: []any{id, "cmd_" + id, `{"_compos":{"execution_request_id":"inv_` + id + `"}}`, now, now}, ExpectedRowsAffected: &one},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExecutorOutboxRhizaCompetingConsumersClaimOnce(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-cas-race", NodeID: "n1", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedRhizaOutboxEvent(t, db, "evt_cas_race")
+
+	var mu sync.Mutex
+	dispatched := 0
+	s1 := newTestServer(db)
+	defer s1.Close()
+	s2 := newTestServer(db)
+	defer s2.Close()
+	stub := stubExecutorClient{dispatch: func(_ context.Context, events []executorOutboxEvent) error {
+		mu.Lock()
+		dispatched += len(events)
+		mu.Unlock()
+		return nil
+	}}
+	s1.executorClient, s1.executorLeaseOwner = stub, "node-a"
+	s2.executorClient, s2.executorLeaseOwner = stub, "node-b"
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); _ = s1.dispatchExecutorOutbox(ctx) }()
+	go func() { defer wg.Done(); _ = s2.dispatchExecutorOutbox(ctx) }()
+	wg.Wait()
+
+	if dispatched != 1 {
+		t.Fatalf("expected exactly 1 dispatch across competing Rhiza consumers, got %d", dispatched)
+	}
+	var status string
+	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT status FROM outbox_events WHERE id='evt_cas_race'`).Scan(&status); err != nil || status != "published" {
+		t.Fatalf("status=%q err=%v", status, err)
+	}
+}
+
+func TestExecutorOutboxRhizaReclaimsExpiredLease(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-cas-reclaim", NodeID: "n1", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedRhizaOutboxEvent(t, db, "evt_cas_stale")
+
+	past := executorTimestamp(time.Now().UTC().Add(-time.Minute))
+	if err := db.Exec(ctx, "seed-stale-lease", `UPDATE outbox_events SET lease_owner='dead-node', lease_until=?, attempt_count=1 WHERE id='evt_cas_stale'`, past); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newTestServer(db)
+	defer s.Close()
+	s.executorLeaseOwner = "live-node"
+	called := 0
+	s.executorClient = stubExecutorClient{dispatch: func(_ context.Context, events []executorOutboxEvent) error {
+		called += len(events)
+		return nil
+	}}
+	if err := s.dispatchExecutorOutbox(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 {
+		t.Fatalf("expected expired lease reclaim dispatch=1, got %d", called)
+	}
+	var status string
+	var attempts int
+	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT status, attempt_count FROM outbox_events WHERE id='evt_cas_stale'`).Scan(&status, &attempts); err != nil || status != "published" || attempts != 2 {
+		t.Fatalf("status=%q attempts=%d err=%v", status, attempts, err)
+	}
+}
+
+func TestExecutorOutboxRhizaBackoffAndQuarantine(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-cas-quarantine", NodeID: "n1", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedRhizaOutboxEvent(t, db, "evt_cas_fail")
+
+	s := newTestServer(db)
+	defer s.Close()
+	s.executorLeaseOwner = "node-a"
+	s.executorClient = stubExecutorClient{dispatch: func(context.Context, []executorOutboxEvent) error {
+		return errors.New("boom")
+	}}
+
+	if err := s.dispatchExecutorOutbox(ctx); err == nil {
+		t.Fatal("expected dispatch error")
+	}
+	var status string
+	var leaseOwner, nextAttempt sql.NullString
+	var attempts int
+	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT status, lease_owner, next_attempt_at, attempt_count FROM outbox_events WHERE id='evt_cas_fail'`).Scan(&status, &leaseOwner, &nextAttempt, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" || leaseOwner.Valid || !nextAttempt.Valid || attempts != 1 {
+		t.Fatalf("after 1st fail: status=%q owner=%v next=%v attempts=%d", status, leaseOwner, nextAttempt, attempts)
+	}
+
+	if err := db.Exec(ctx, "prep-max-attempt", `UPDATE outbox_events SET attempt_count=?, next_attempt_at=NULL WHERE id='evt_cas_fail'`, executorMaxAttempts-1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.dispatchExecutorOutbox(ctx); err == nil {
+		t.Fatal("expected dispatch error on final attempt")
+	}
+	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT status, attempt_count FROM outbox_events WHERE id='evt_cas_fail'`).Scan(&status, &attempts); err != nil || status != "failed" || attempts != executorMaxAttempts {
+		t.Fatalf("after max fail: status=%q attempts=%d err=%v", status, attempts, err)
+	}
+}
