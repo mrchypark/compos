@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -18,5 +20,23 @@ func TestTopologyLabel(t *testing.T) {
 		if got := topologyLabel(test.storage, test.members); got != test.want {
 			t.Fatalf("%s/%d = %q, want %q", test.storage, test.members, got, test.want)
 		}
+	}
+}
+
+func TestCheckHealth(t *testing.T) {
+	okServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okServer.Close()
+	if err := checkHealth(okServer.URL); err != nil {
+		t.Fatalf("expected 200 healthcheck to pass, got %v", err)
+	}
+
+	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer failServer.Close()
+	if err := checkHealth(failServer.URL); err == nil {
+		t.Fatal("expected non-200 healthcheck to fail")
 	}
 }

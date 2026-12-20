@@ -11,28 +11,22 @@ COPY internal ./internal
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    go build -trimpath -ldflags="-s -w" -o /out/compos-server ./cmd/server
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/compos-server ./cmd/server \
+    && mkdir -p /out/data
 
-FROM debian:trixie-slim AS server
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl libsqlite3-0 \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 compos \
-    && useradd --system --uid 10001 --gid compos --home-dir /app --shell /usr/sbin/nologin compos \
-    && mkdir -p /app /data \
-    && chown -R compos:compos /app /data
+FROM gcr.io/distroless/static-debian12:nonroot AS server
 
 COPY --from=go-build /out/compos-server /usr/local/bin/compos-server
+COPY --from=go-build --chown=65532:65532 /out/data /data
 COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt /usr/share/doc/compos/
 
-USER compos
+USER 65532:65532
 WORKDIR /data
 
 ENV COMPOS_BIND=0.0.0.0:7878
 EXPOSE 7878
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:7878/api/v1/health >/dev/null || exit 1
+    CMD ["/usr/local/bin/compos-server", "-healthcheck", "http://127.0.0.1:7878/api/v1/health"]
 
-CMD ["compos-server"]
+ENTRYPOINT ["/usr/local/bin/compos-server"]

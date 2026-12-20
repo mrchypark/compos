@@ -7,13 +7,8 @@ if [ "$needs_chaos_mesh" = true ]; then
   echo "b40bc7398bfdba48f7ba958c460aa3e82807abadf00b0c9f2fc38a0c82d64c0c  $tmp/chaos.tgz" | shasum -a 256 -c -
   tar -xzf "$tmp/chaos.tgz" -C "$tmp"
   k create -f "$tmp/chaos-mesh/crds" > "$evidence/chaos-crds.log"
-  if [ "$COMPOS_TEST_RECOVERY" = OFF ]; then
-    controllers='{podchaos}'
-    k wait --for=condition=Established crd/podchaos.chaos-mesh.org --timeout=120s
-  else
-    controllers='{networkchaos,podnetworkchaos}'
-    k wait --for=condition=Established crd/networkchaos.chaos-mesh.org crd/podnetworkchaos.chaos-mesh.org --timeout=120s
-  fi
+  controllers='{networkchaos,podnetworkchaos}'
+  k wait --for=condition=Established crd/networkchaos.chaos-mesh.org crd/podnetworkchaos.chaos-mesh.org --timeout=120s
   # Keep the chart's privileged daemon (including NET_ADMIN) inside disposable k3s only.
   helm template "$ns" "$tmp/chaos-mesh" -n "$ns" --set clusterScoped=false \
     --set "controllerManager.targetNamespace=$ns" --set controllerManager.replicaCount=1 \
@@ -76,7 +71,7 @@ curl -fsS --aws-sigv4 'aws:amz:us-east-1:s3' --user 'compos-test:compos-test-sec
 profile="$root/deploy/rhiza-managed/runtime.example.json"
 jq -e --arg w "$writer" --arg prefix "$ns" --arg token "$(openssl rand -hex 32)" --arg op "$operator" '
  select(.InitImage==$op and (has("EmbeddedRuntime")|not) and (has("GuardOnly")|not) and .PeerPort==9090 and .Policy.allowDataLoss==true and .Storage.objstore_durability=="async")
- | if env.COMPOS_TEST_RECOVERY == "OFF" then . else .Policy.failureGraceSeconds=8 end
+ | .Policy.failureGraceSeconds=8
  | .WriterImage=$w | .Storage += {admin_token:$token,objstore_endpoint:"floci:4566",objstore_bucket:"compos-test",objstore_prefix:$prefix,objstore_region:"us-east-1",objstore_access_key:"compos-test",objstore_secret_key:"compos-test-secret",objstore_insecure:true}' "$profile" > "$tmp/runtime.json"
 k create secret generic compos-runtime --from-file="$tmp/runtime.json" --dry-run=client -o json | jq '.immutable=true' | k create -f -
 NS="$ns" WRITER="$writer" yq '

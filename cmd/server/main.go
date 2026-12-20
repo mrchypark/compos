@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -27,7 +28,11 @@ func runServer() (result error) {
 	database := flag.String("database", env("COMPOS_SQLITE_PATH", "compos.sqlite"), "SQLite database path")
 	executor := flag.String("executor", env("COMPOS_EXECUTOR_URL", ""), "optional external workflow executor service URL")
 	backup := flag.String("backup", "", "write an online backup and exit")
+	healthcheck := flag.String("healthcheck", "", "check HTTP health URL and exit")
 	flag.Parse()
+	if *healthcheck != "" {
+		return checkHealth(*healthcheck)
+	}
 	shutdown, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// Stop waiting for quorum on interrupted startup, but once open keep the
@@ -115,6 +120,24 @@ func topologyLabel(storage string, members int) string {
 		return "ha/rhiza"
 	}
 	return "standalone/rhiza"
+}
+
+func checkHealth(url string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck returned status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func env(key, fallback string) string {

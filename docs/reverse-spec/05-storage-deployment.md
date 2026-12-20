@@ -71,7 +71,7 @@ direct HA는 `RHIZA_CLUSTER_MEMBERS`로 멤버 목록을 지정하고 공유 객
 
 ## Docker와 CI
 
-Dockerfile은 `server`, `search-syncer` build target만 제공한다. server는 Go 1.27.5 빌더와 Debian runtime을 사용한다. [Dockerfile](../../Dockerfile#L1)
+Dockerfile은 `server` 단일 build target을 제공한다. Go 1.27.5 빌더(`CGO_ENABLED=0 -trimpath -ldflags="-s -w"`)와 `gcr.io/distroless/static-debian12:nonroot` runtime을 사용한다. [Dockerfile](../../Dockerfile#L1)
 
 `test compos`는 shell syntax·ShellCheck, Go test·vet, Rhiza 3-node script를 수행한다. server 이미지 검증과 선택적 게시는 별도 workflow가 담당한다. [test workflow](../../.github/workflows/test.yaml#L1), [server image workflow](../../.github/workflows/server-ghcr.yaml#L1)
 

@@ -1,7 +1,7 @@
-# 06. HTTP API와 검색 계약
+# 06. HTTP API와 Projection 계약
 
-- 기준일: 2026-11-11. 현재 서버의 HTTP surface를 설명한다.
-- CLI와 내장 웹 콘솔은 제거되었다. 서버 API 소비자는 외부 client 또는 통합 서비스다.
+- 기준일: 2026-12-21. 현재 서버의 HTTP surface를 설명한다.
+- CLI, 내장 웹 콘솔, `search-syncer`, Meilisearch 검색 proxy(`POST W/search`, `GET /api/v1/search-syncer/workspace`), `internal/korean` 패키지는 제거되었다. 서버 API 소비자는 외부 client 또는 통합 서비스다.
 
 ## API 목록
 
@@ -10,7 +10,6 @@
 | Method·경로 | 용도 |
 |---|---|
 | GET `/api/v1/health` | storage kind, cluster, readiness |
-| GET `/api/v1/search-syncer/workspace` | search-syncer가 사용할 workspace |
 | POST `/api/v1/workspaces` | 빈 도메인 모델을 가진 workspace 생성 |
 | GET `/api/v1/kernel/command-registry` | 공개 command 정의 |
 | POST `/api/v1/kernel/commands` | Kernel command 제출 |
@@ -35,9 +34,8 @@
 | GET `W/command-ledger` | 서버 command ledger 목록 |
 | GET `W/command-ledger/{command_id}` | command 결과 조회 |
 | GET `W/object-types/{object_type_id}/schema-revisions` | 객체형 schema revision 목록 |
-| GET `W/projection/events` | 검색 projection event |
-| GET `W/projection/snapshot` | 검색용 객체 snapshot |
-| POST `W/search` | Meilisearch 검색 proxy |
+| GET `W/projection/events` | 외부 소비자용 projection event 피드 |
+| GET `W/projection/snapshot` | 외부 소비자용 객체 snapshot |
 
 `POST /api/v1/kernel/commands`는 최대 8 MiB의 command envelope를 받고 성공 시 `command_id`, `outcome`, `aggregate`, `projection`을 반환한다. 오류는 `{error:{code,category,retryable,message,details?}}` 형식이다. [handler](../../internal/server/server.go#L375)
 
@@ -56,12 +54,10 @@ ID equality 두 그룹까지 `&&` 교집합을 지원하고, 한 그룹은 199�
 
 command ledger는 `(workspace_id, principal_id, idempotency_key)`로 중복을 판별한다. 같은 키에서 command ID, command type, payload hash, target, preconditions, causation 또는 requested actor가 달라지면 충돌한다. 동일 envelope는 저장된 receipt를 duplicate로 반환한다. [실행](../../internal/kernel/executor.go#L59)
 
-## Search projection
+## Projection 피드
 
-Search syncer는 workspace snapshot과 projection event를 읽어 Meilisearch를 갱신한다. 서버 검색은 `q`, `filter`, `sort`, `limit`, `offset`, `attributesToRetrieve`를 받으며 workspace 필터를 강제한다. 과거 Knowledge 문서가 남은 인덱스에서는 `object_id`가 없는 hit을 제외하고 `returnedHits`를 반환한다. 엔진 전체 count와 facet는 반환하지 않는다. [search handler](../../internal/server/search.go#L29)
-
-한국어 제목을 위해 syncer는 초성·자모·혼합 표현을 생성한다. 이 필드는 검색 인덱스에만 사용하며 객체 payload의 정본 값이 아니다. [검색 필드](../../cmd/search-syncer/main.go#L460)
+외부 인덱서·소비자는 `GET W/projection/snapshot`과 `GET W/projection/events`로 객체 변경 사항을 읽을 수 있다. 내장 `search-syncer`, Meilisearch 프록시(`POST W/search`), 한국어 제목 검색 정규화(`internal/korean`)는 제거되었다.
 
 ## 테스트 근거
 
-HTTP route, workspace CRUD, typed pagination, Work, projection, search와 인증 없는 접근은 `internal/server` 테스트에서 다룬다. 전체 `go test ./...`와 `scripts/e2e-user-journey.sh`를 2026-11-11에 실행해 통과했다. 실제 Meilisearch 운영 인스턴스와 외부 client 통합은 이 검증에 포함되지 않는다.
+HTTP route, workspace CRUD, typed pagination, Work, projection과 인증 없는 접근은 `internal/server` 테스트에서 다룬다. 외부 검색 엔진 및 외부 client 통합은 이 검증에 포함되지 않는다.
