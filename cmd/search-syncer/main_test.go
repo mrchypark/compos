@@ -16,22 +16,23 @@ import (
 )
 
 func TestWaitTaskRejectsFailedMeilisearchTask(t *testing.T) {
-	wait := func(uid int64, interval time.Duration) (*meilisearch.Task, error) {
+	ctx := t.Context()
+	wait := func(_ context.Context, uid int64, interval time.Duration) (*meilisearch.Task, error) {
 		if uid != 7 || interval != 100*time.Millisecond {
 			t.Fatalf("uid=%d interval=%s", uid, interval)
 		}
 		return &meilisearch.Task{Status: meilisearch.TaskStatusFailed}, nil
 	}
-	if err := waitTask(wait, 7); err == nil || !strings.Contains(err.Error(), "failed") {
+	if err := waitTask(ctx, wait, 7); err == nil || !strings.Contains(err.Error(), "failed") {
 		t.Fatalf("failed task error=%v", err)
 	}
-	if err := waitTask(func(int64, time.Duration) (*meilisearch.Task, error) {
+	if err := waitTask(ctx, func(context.Context, int64, time.Duration) (*meilisearch.Task, error) {
 		return &meilisearch.Task{Status: meilisearch.TaskStatusSucceeded}, nil
 	}, 8); err != nil {
 		t.Fatalf("successful task error=%v", err)
 	}
 	want := errors.New("transport")
-	if err := waitTask(func(int64, time.Duration) (*meilisearch.Task, error) { return nil, want }, 9); !errors.Is(err, want) {
+	if err := waitTask(ctx, func(context.Context, int64, time.Duration) (*meilisearch.Task, error) { return nil, want }, 9); !errors.Is(err, want) {
 		t.Fatalf("transport error=%v", err)
 	}
 }

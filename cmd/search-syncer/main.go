@@ -155,7 +155,7 @@ func syncOnce(ctx context.Context, httpClient *http.Client, msClient meilisearch
 	}
 	if workspaceChanged {
 		if previousWorkspaceID != "" {
-			if err := clearWorkspaceSearchProjection(msClient, cfg.IndexUID, previousWorkspaceID); err != nil {
+			if err := clearWorkspaceSearchProjection(ctx, msClient, cfg.IndexUID, previousWorkspaceID); err != nil {
 				return err
 			}
 		}
@@ -169,7 +169,7 @@ func syncOnce(ctx context.Context, httpClient *http.Client, msClient meilisearch
 	}
 	if !state.SnapshotReady {
 		if !created {
-			if err := updateIndexSettings(msClient, cfg); err != nil {
+			if err := updateIndexSettings(ctx, msClient, cfg); err != nil {
 				return err
 			}
 		}
@@ -223,20 +223,20 @@ func pathSafeWorkspaceID(id string) bool {
 }
 
 func ensureIndex(ctx context.Context, msClient meilisearch.ServiceManager, cfg Config) (bool, error) {
-	if _, err := msClient.GetIndexWithContext(ctx, cfg.IndexUID); err != nil {
+	if _, err := msClient.GetIndex(ctx, cfg.IndexUID); err != nil {
 		var meiliErr *meilisearch.Error
 		if !errors.As(err, &meiliErr) || meiliErr.StatusCode != http.StatusNotFound {
 			return false, fmt.Errorf("read index: %w", err)
 		}
-		task, err := msClient.CreateIndex(&meilisearch.IndexConfig{Uid: cfg.IndexUID, PrimaryKey: cfg.PrimaryKey})
+		task, err := msClient.CreateIndex(ctx, &meilisearch.IndexConfig{Uid: cfg.IndexUID, PrimaryKey: cfg.PrimaryKey})
 		if err != nil {
 			return false, fmt.Errorf("create index: %w", err)
 		}
-		if err := waitTask(msClient.WaitForTask, task.TaskUID); err != nil {
+		if err := waitTask(ctx, msClient.WaitForTask, task.TaskUID); err != nil {
 			return false, fmt.Errorf("wait for index creation: %w", err)
 		}
 
-		if err := updateIndexSettings(msClient, cfg); err != nil {
+		if err := updateIndexSettings(ctx, msClient, cfg); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -244,8 +244,8 @@ func ensureIndex(ctx context.Context, msClient meilisearch.ServiceManager, cfg C
 	return false, nil
 }
 
-func updateIndexSettings(msClient meilisearch.ServiceManager, cfg Config) error {
-	task, err := msClient.Index(cfg.IndexUID).UpdateSettings(&meilisearch.Settings{
+func updateIndexSettings(ctx context.Context, msClient meilisearch.ServiceManager, cfg Config) error {
+	task, err := msClient.Index(cfg.IndexUID).UpdateSettings(ctx, &meilisearch.Settings{
 		SearchableAttributes: []string{"name", "name_search", "name_mixed", "title", "type"},
 		FilterableAttributes: []string{"workspace_id", "type", "state", "updated_at"},
 		SortableAttributes:   []string{"updated_at", "title"},
@@ -253,7 +253,7 @@ func updateIndexSettings(msClient meilisearch.ServiceManager, cfg Config) error 
 	if err != nil {
 		return fmt.Errorf("update index settings: %w", err)
 	}
-	if err := waitTask(msClient.WaitForTask, task.TaskUID); err != nil {
+	if err := waitTask(ctx, msClient.WaitForTask, task.TaskUID); err != nil {
 		return fmt.Errorf("wait for index settings: %w", err)
 	}
 	return nil
@@ -293,7 +293,7 @@ func syncFromSnapshot(ctx context.Context, httpClient *http.Client, msClient mei
 
 	fmt.Printf("snapshot received: %d objects, sequence=%d\n", len(snapshot.Objects), snapshot.ProjectionSequence)
 
-	if err := clearWorkspaceSearchProjection(msClient, cfg.IndexUID, cfg.WorkspaceID); err != nil {
+	if err := clearWorkspaceSearchProjection(ctx, msClient, cfg.IndexUID, cfg.WorkspaceID); err != nil {
 		return err
 	}
 
@@ -307,12 +307,12 @@ func syncFromSnapshot(ctx context.Context, httpClient *http.Client, msClient mei
 	return nil
 }
 
-func clearWorkspaceSearchProjection(msClient meilisearch.ServiceManager, indexUID, workspaceID string) error {
-	deleteTask, err := msClient.Index(indexUID).DeleteDocumentsByFilter(`workspace_id = `+strconv.Quote(workspaceID), nil)
+func clearWorkspaceSearchProjection(ctx context.Context, msClient meilisearch.ServiceManager, indexUID, workspaceID string) error {
+	deleteTask, err := msClient.Index(indexUID).DeleteDocumentsByFilter(ctx, `workspace_id = `+strconv.Quote(workspaceID), nil)
 	if err != nil {
 		return fmt.Errorf("clear workspace search projection: %w", err)
 	}
-	if err := waitTask(msClient.WaitForTask, deleteTask.TaskUID); err != nil {
+	if err := waitTask(ctx, msClient.WaitForTask, deleteTask.TaskUID); err != nil {
 		return fmt.Errorf("wait for workspace search projection clear: %w", err)
 	}
 	return nil
@@ -468,11 +468,11 @@ func indexDocuments(ctx context.Context, msClient meilisearch.ServiceManager, cf
 		docs[i] = doc
 	}
 
-	task, err := msClient.Index(cfg.IndexUID).AddDocuments(docs, nil)
+	task, err := msClient.Index(cfg.IndexUID).AddDocuments(ctx, docs, nil)
 	if err != nil {
 		return fmt.Errorf("add documents: %w", err)
 	}
-	if err := waitTask(msClient.WaitForTask, task.TaskUID); err != nil {
+	if err := waitTask(ctx, msClient.WaitForTask, task.TaskUID); err != nil {
 		return fmt.Errorf("wait for document indexing: %w", err)
 	}
 
@@ -486,11 +486,11 @@ func objectSearchID(workspaceID, canonicalID string) string {
 
 func patchDocument(ctx context.Context, msClient meilisearch.ServiceManager, cfg Config, docID string, update map[string]interface{}) error {
 	update["id"] = docID
-	task, err := msClient.Index(cfg.IndexUID).UpdateDocuments([]map[string]interface{}{update}, nil)
+	task, err := msClient.Index(cfg.IndexUID).UpdateDocuments(ctx, []map[string]interface{}{update}, nil)
 	if err != nil {
 		return fmt.Errorf("update document: %w", err)
 	}
-	if err := waitTask(msClient.WaitForTask, task.TaskUID); err != nil {
+	if err := waitTask(ctx, msClient.WaitForTask, task.TaskUID); err != nil {
 		return fmt.Errorf("wait for document update: %w", err)
 	}
 
@@ -498,19 +498,19 @@ func patchDocument(ctx context.Context, msClient meilisearch.ServiceManager, cfg
 }
 
 func deleteDocument(ctx context.Context, msClient meilisearch.ServiceManager, cfg Config, docID string) error {
-	task, err := msClient.Index(cfg.IndexUID).DeleteDocument(docID, nil)
+	task, err := msClient.Index(cfg.IndexUID).DeleteDocument(ctx, docID, nil)
 	if err != nil {
 		return fmt.Errorf("delete document: %w", err)
 	}
-	if err := waitTask(msClient.WaitForTask, task.TaskUID); err != nil {
+	if err := waitTask(ctx, msClient.WaitForTask, task.TaskUID); err != nil {
 		return fmt.Errorf("wait for document deletion: %w", err)
 	}
 
 	return nil
 }
 
-func waitTask(wait func(int64, time.Duration) (*meilisearch.Task, error), uid int64) error {
-	task, err := wait(uid, 100*time.Millisecond)
+func waitTask(ctx context.Context, wait func(context.Context, int64, time.Duration) (*meilisearch.Task, error), uid int64) error {
+	task, err := wait(ctx, uid, 100*time.Millisecond)
 	if err != nil {
 		return err
 	}

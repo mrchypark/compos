@@ -27,7 +27,7 @@ if [ "$needs_chaos_mesh" = true ]; then
   k --request-timeout=310s rollout status daemonset/chaos-daemon --timeout=300s
 fi
 version=$(awk '$1=="github.com/mrchypark/rhiza" {print $2}' "$tmp/src/go.mod")
-[ "$version" = v0.42.0 ]
+[ "$version" = v0.48.5 ]
 chart="$evidence/rhiza-operator"
 mkdir -p "$chart/templates" "$chart/crds"
 base="https://raw.githubusercontent.com/mrchypark/rhiza/$version/deploy/helm/rhiza-operator"
@@ -37,7 +37,7 @@ for file in Chart.yaml values.yaml README.md templates/rbac.yaml templates/deplo
 done
 (cd "$chart" && shasum -a 256 ./*.* templates/* crds/*) > "$evidence/chart.sha256"
 [ "$(yq -r .appVersion "$chart/Chart.yaml")" = "$version" ]
-operator=ghcr.io/mrchypark/rhiza-operator@sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888
+operator=ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375
 k create -f "$chart/crds"
 helm template "$ns" "$chart" -n "$ns" | sed "s|ghcr.io/mrchypark/rhiza-operator:$version|$operator|g" > "$evidence/operator.yaml"
 grep -F "$operator" "$evidence/operator.yaml"
@@ -75,9 +75,9 @@ floci_port=$(port_of "$tmp/floci-forward")
 curl -fsS --aws-sigv4 'aws:amz:us-east-1:s3' --user 'compos-test:compos-test-secret' -X PUT "http://127.0.0.1:$floci_port/compos-test" > /dev/null
 profile="$root/deploy/rhiza-managed/runtime.example.json"
 jq -e --arg w "$writer" --arg prefix "$ns" --arg token "$(openssl rand -hex 32)" --arg op "$operator" '
- select(.InitImage==$op and .EmbeddedRuntime and .PeerPort==9090 and .GuardOnly.Version=="async-guard-v1" and .GuardOnly.Policy.allowDataLoss and .GuardOnly.SQLSecret==null and .Storage.objstore_durability=="async")
- | if env.COMPOS_TEST_RECOVERY == "OFF" then . else .GuardOnly.Policy.failureGraceSeconds=8 end
- | .GuardOnly.WriterImage=$w | .Storage += {admin_token:$token,objstore_endpoint:"floci:4566",objstore_bucket:"compos-test",objstore_prefix:$prefix,objstore_region:"us-east-1",objstore_access_key:"compos-test",objstore_secret_key:"compos-test-secret",objstore_insecure:true}' "$profile" > "$tmp/runtime.json"
+ select(.InitImage==$op and (has("EmbeddedRuntime")|not) and (has("GuardOnly")|not) and .PeerPort==9090 and .Policy.allowDataLoss==true and .Storage.objstore_durability=="async")
+ | if env.COMPOS_TEST_RECOVERY == "OFF" then . else .Policy.failureGraceSeconds=8 end
+ | .WriterImage=$w | .Storage += {admin_token:$token,objstore_endpoint:"floci:4566",objstore_bucket:"compos-test",objstore_prefix:$prefix,objstore_region:"us-east-1",objstore_access_key:"compos-test",objstore_secret_key:"compos-test-secret",objstore_insecure:true}' "$profile" > "$tmp/runtime.json"
 k create secret generic compos-runtime --from-file="$tmp/runtime.json" --dry-run=client -o json | jq '.immutable=true' | k create -f -
 NS="$ns" WRITER="$writer" yq '
  .metadata.namespace=strenv(NS) |

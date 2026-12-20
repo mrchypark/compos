@@ -15,14 +15,13 @@ auto_read() {
     sleep 1
   done
 }
-jq -e '.GuardOnly.Policy.failureGraceSeconds==8 and .GuardOnly.Policy.allowDataLoss==true
-  and .GuardOnly.Version=="async-guard-v1" and .Storage.objstore_durability=="async"' "$tmp/runtime.json" >/dev/null
+jq -e '.Policy.failureGraceSeconds==8 and .Policy.allowDataLoss==true
+  and (has("GuardOnly")|not) and (has("EmbeddedRuntime")|not) and .Storage.objstore_durability=="async"' "$tmp/runtime.json" >/dev/null
 
 auto_service() {
   auto_read auto-service svc compos-http
   jq -e --arg id "$service_uid" --arg uid "$cluster_uid" '
     .metadata.uid==$id and .metadata.deletionTimestamp==null and
-    ((.metadata.annotations // {})|has("rhiza.mrchypark.dev/recover-source-uid")|not) and
     .spec.selector["rhiza.mrchypark.dev/generation"]=="0" and
     .spec.selector["rhiza.mrchypark.dev/cluster-uid"]==$uid' "$evidence/auto-service.json" >/dev/null
 }
@@ -129,8 +128,7 @@ jq -n --arg ns "$ns" --arg op "$op_pod" --argjson voters "$voters" '
       injected
       cp "$evidence/partition-current.json" "$evidence/partition-decision.json"
       auto_read decision-service svc compos-http
-      jq -e --arg id "$service_uid" '.metadata.uid==$id and
-        (.metadata.annotations|has("rhiza.mrchypark.dev/recover-source-uid")|not)' "$evidence/decision-service.json" >/dev/null
+      jq -e --arg id "$service_uid" '.metadata.uid==$id' "$evidence/decision-service.json" >/dev/null
       stage=reconnection
       break
     fi

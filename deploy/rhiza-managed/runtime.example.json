@@ -1,6 +1,14 @@
 {
   "ApplicationProtocol": "rhiza-managed-request-append-only/v1",
-  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888",
+  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375",
+  "WriterImage": "example.invalid/compos@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "Service": "compos-http",
+  "Policy": {
+    "failureGraceSeconds": 60,
+    "cooldownSeconds": 600,
+    "maxRecoveriesPerDay": 1,
+    "allowDataLoss": true
+  },
   "PeerPort": 9090,
   "EvidenceFormat": "rhiza-managed-request-append-only/v1",
   "ProfileSecretName": "compos-runtime",
@@ -15,12 +23,5 @@
     "objstore_access_key": "REPLACE_WITH_YOUR_ACCESS_KEY",
     "objstore_secret_key": "REPLACE_WITH_YOUR_SECRET_KEY",
     "objstore_durability": "async"
-  },
-  "GuardOnly": {
-    "Version": "async-guard-v1",
-    "WriterImage": "example.invalid/compos@sha256:1111111111111111111111111111111111111111111111111111111111111111",
-    "Service": "compos-http",
-    "Policy": {"failureGraceSeconds": 60, "cooldownSeconds": 600, "maxRecoveriesPerDay": 1, "allowDataLoss": true}
-  },
-  "EmbeddedRuntime": true
+  }
 }

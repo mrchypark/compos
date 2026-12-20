@@ -41,7 +41,7 @@ func TestMeilisearchE2EProjectionSync(t *testing.T) {
 	cfg := Config{ComposEndpoint: compos.URL, MeilisearchURL: meiliURL, MeilisearchKey: meiliKey, IndexUID: index, PrimaryKey: "id", BatchSize: 100}
 	meili := newMeilisearchClient(cfg)
 	defer func() {
-		task, err := meili.DeleteIndex(index)
+		task, err := meili.DeleteIndex(ctx, index)
 		if err != nil {
 			var meiliErr *meilisearch.Error
 			if !errors.As(err, &meiliErr) || meiliErr.StatusCode != http.StatusNotFound {
@@ -49,7 +49,7 @@ func TestMeilisearchE2EProjectionSync(t *testing.T) {
 			}
 			return
 		}
-		if err := waitTask(meili.WaitForTask, task.TaskUID); err != nil {
+		if err := waitTask(ctx, meili.WaitForTask, task.TaskUID); err != nil {
 			t.Errorf("wait for cleanup index %s: %v", index, err)
 		}
 	}()
@@ -121,11 +121,11 @@ func TestMeilisearchE2EProjectionSync(t *testing.T) {
 
 	// A lost index and a fresh process state both rebuild from the authoritative snapshot.
 	t.Log("scenario: index rebuild and restart")
-	task, err := meili.DeleteIndex(index)
+	task, err := meili.DeleteIndex(ctx, index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := waitTask(meili.WaitForTask, task.TaskUID); err != nil {
+	if err := waitTask(ctx, meili.WaitForTask, task.TaskUID); err != nil {
 		t.Fatal(err)
 	}
 	if err := syncOnce(ctx, compos.Client(), meili, cfg, &stateA); err != nil {
