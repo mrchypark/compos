@@ -8,18 +8,19 @@ usage() { echo "usage: $0 direct [async|before-ack] | managed [async]" >&2; exit
 [ "$#" -le 2 ] || usage
 case "$mode" in managed|direct) ;; *) usage;; esac
 case "$durability" in async|before-ack) ;; *) usage;; esac
-COMPOS_TEST_RECOVERY=${COMPOS_TEST_RECOVERY:-OFF}
+COMPOS_TEST_RECOVERY=${COMPOS_TEST_RECOVERY:-A}
 case "$COMPOS_TEST_RECOVERY" in
-  OFF) ;;
   A|B)
-    [ "$mode" = managed ] || { echo 'COMPOS_TEST_RECOVERY=A/B requires managed mode' >&2; exit 2; }
-    [ "${COMPOS_TEST_CHAOS:-0}" = 0 ] || { echo 'COMPOS_TEST_RECOVERY=A/B cannot be combined with COMPOS_TEST_CHAOS' >&2; exit 2; }
+    if [ "$mode" = managed ]; then
+      [ "${COMPOS_TEST_CHAOS:-0}" = 0 ] || { echo 'COMPOS_TEST_RECOVERY=A/B cannot be combined with COMPOS_TEST_CHAOS' >&2; exit 2; }
+    fi
     ;;
-  *) echo 'COMPOS_TEST_RECOVERY must be OFF, A or B' >&2; exit 2 ;;
+  OFF) echo 'manual OFF cutover was removed in Rhiza v0.48.7; use COMPOS_TEST_RECOVERY=A or B' >&2; exit 2 ;;
+  *) echo 'COMPOS_TEST_RECOVERY must be A or B' >&2; exit 2 ;;
 esac
 export COMPOS_TEST_RECOVERY
 needs_chaos_mesh=false
-if [ "$COMPOS_TEST_RECOVERY" != OFF ] || [ "${COMPOS_TEST_CHAOS:-0}" = 1 ]; then
+if [ "$mode" = managed ]; then
   needs_chaos_mesh=true
 fi
 readonly needs_chaos_mesh
