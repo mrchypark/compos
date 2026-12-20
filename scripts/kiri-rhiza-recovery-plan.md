@@ -8,7 +8,7 @@ The printed evidence directory contains source hashes,
 run parameters and cleanup status. Direct mode uses Kiri Kubernetes with
 VersityGW, and checks restoration after clean shutdown. Managed mode runs a
 disposable, privileged k3s node inside Kiri Docker, with its own CRDs,
-Floci S3 and the v0.48.6 operator. Set `COMPOS_TEST_CHAOS=1` for additional
+Floci S3 and the v0.48.7 operator. Set `COMPOS_TEST_CHAOS=1` for additional
 Chaos Mesh one- and two-voter outages with 120s limits before manual recovery.
 The default managed run (`COMPOS_TEST_RECOVERY=OFF`) checks a stable Service
 and a manual, irreversible source seal for this disposable history only.
@@ -28,7 +28,7 @@ and are not enabled for this SQL/KV drill.
 ## Automatic GuardOnly A/B
 
 Use A for the isolated demonstration. B selects the same automatic path in
-v0.48.6; use a new run if separate B evidence is needed. Do not set
+v0.48.7; use a new run if separate B evidence is needed. Do not set
 `COMPOS_TEST_CHAOS=1` or use the PodChaos helper for this scenario.
 
 ```sh
