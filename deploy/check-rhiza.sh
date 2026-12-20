@@ -2,7 +2,7 @@
 # Check the official SDK and CRD contract offline; Kiri verifies live admission.
 set -eu
 cd "$(dirname "$0")/.."
-test "$(go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)" = v0.42.0
+test "$(go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)" = v0.48.5
 crd="$(go list -m -f '{{.Dir}}' github.com/mrchypark/rhiza)/deploy/operator/cluster-crd.yaml"
 managed=deploy/rhiza-managed/compos.example.yaml
 direct=deploy/rhiza-direct/compos.example.yaml
@@ -21,18 +21,19 @@ jq -e --argjson svc "$service" --slurpfile profiles deploy/rhiza-managed/runtime
   .metadata.name == "compos" and .spec.logicalID == "compos" and
   .spec.genesisIntent == "Create" and .spec.deletionPolicy == "Orphan" and
   (.spec | has("persistentVolume") | not) and ($cs | length) == 1 and
-  $p.InitImage == "ghcr.io/mrchypark/rhiza-operator@sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888" and
-  $p.GuardOnly.Version == "async-guard-v1" and $p.GuardOnly.Policy.allowDataLoss == true and
-  ($p.GuardOnly | has("SQLSecret") | not) and $p.GuardOnly.WriterImage == $app.image and
+  $p.InitImage == "ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375" and
+  ($p | has("GuardOnly") | not) and ($p | has("EmbeddedRuntime") | not) and
+  $p.Policy.allowDataLoss == true and
+  $p.WriterImage == $app.image and
   ($app.image | test("@sha256:[0-9a-f]{64}$")) and $p.PeerPort == 9090 and
   $app.env == [{"name":"COMPOS_BIND","value":":8080"}] and
   $app.readinessProbe.httpGet == {"path":"/readyz","port":8080} and
   any($app.ports[]; .name=="http" and .protocol=="TCP" and .containerPort==8080) and
   $svc.kind=="Service" and $svc.metadata.namespace==.metadata.namespace and
-  $svc.metadata.name==$p.GuardOnly.Service and $svc.spec.type=="ClusterIP" and
+  $svc.metadata.name==$p.Service and $svc.spec.type=="ClusterIP" and
   $svc.spec.selector=={"rhiza.mrchypark.dev/cluster-uid":"replace-with-source-uid","rhiza.mrchypark.dev/generation":"0"} and
   $svc.spec.ports==[{"name":"http","protocol":"TCP","port":8080,"targetPort":"http"}] and
-  ($profiles | length) == 1 and $p.EmbeddedRuntime == true and
+  ($profiles | length) == 1 and
   $p.Storage.objstore_durability == "async" and $p.Storage.enable_reconfiguration == true and
   $p.ProfileSecretName == .spec.runtimeProfileRef.name and .spec.runtimeProfileRef.key == "runtime.json" and
   $p.ApplicationProtocol == .spec.applicationProtocol and $p.EvidenceFormat == .spec.applicationProtocol and

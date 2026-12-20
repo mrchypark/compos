@@ -51,6 +51,11 @@ jobs:
         run: |
           grep -Fx "FROM golang:$(sed -n 's/^go //p' go.mod)-trixie AS go-build" Dockerfile
 
+      - name: Rhiza deploy contract
+        run: |
+          go mod download
+          sh deploy/check-rhiza.sh
+
       - name: Go test
         run: go test ./...
 

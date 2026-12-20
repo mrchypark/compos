@@ -9,7 +9,7 @@ This feature branch uses this runtime split:
 - Go owns the API server, Kernel command runtime, embedded SQL runtime, and search syncer.
 - `github.com/mrchypark/rhiza` is the embedded canonical SQL/Graph/KV runtime;
   `github.com/ncruces/go-sqlite3` is the local/test storage driver.
-  Compos pins Rhiza v0.42.0, which provides SQL, Graph, KV,
+  Compos pins Rhiza v0.48.5, which provides SQL, Graph, KV,
   atomic statement batches, and bounded native graph traversal in that same
   embedded runtime. Local SQLite mode uses WAL, immediate write transactions, per-connection
   foreign keys, a busy timeout, RFC3339 timestamps, schema identity checks, and
@@ -19,7 +19,7 @@ Before upgrading existing Rhiza data, preserve a backup. Compos `-backup` is
 unsupported in Rhiza mode; backup planning must consider each node's local state
 and the shared object store. Consistent backup and restore procedures for each
 topology remain unverified pending confirmation from the Rhiza maintainers.
-For this Compos upgrade to Rhiza v0.42.0, use a fresh Local data directory or a new cluster with an
+For this Compos upgrade to Rhiza v0.48.5, use a fresh Local data directory or a new cluster with an
 unused archive prefix. Mixed-version peers, in-place rolling upgrades, and reuse
 of old WAL or archive state are unsupported. Keep existing clusters on their
 current format and binary version; perform a logical export and import into a new
@@ -35,7 +35,7 @@ optional managed Graph property indexes with indexed-recovery safeguards. See th
 [v0.28.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0),
 [v0.39.0 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.39.0),
 [v0.40.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.40.0),
-and the [v0.42.0 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.42.0).
+and the [v0.48.5 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.48.5).
 
 The legacy PocketBase-backed application implementation has been removed from
 this greenfield tree. Accounts and workspace-to-person identity mapping belong
@@ -57,7 +57,6 @@ The product's highest-level vocabulary and boundaries are defined by the
 ## Target Layout
 
 - `cmd/server`: Go API server.
-- `cmd/search-syncer`: Meilisearch projection worker.
 - `internal/kernel`: Go Kernel command runtime.
 - `internal/store`: canonical DDL and local SQLite connection policy.
 - `docs/adr`: binding architectural decisions.
@@ -106,7 +105,7 @@ The product's highest-level vocabulary and boundaries are defined by the
   The operator-provided `RHIZA_CLUSTER_UID` selects managed mode automatically.
   Startup still requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
   The managed example requires three voters and leaves automatic recovery OFF.
-  [Embedded GuardOnly in v0.42.0](docs/rhiza-operator-integration.md#embedded-guardonly)
+  [Embedded GuardOnly in v0.48.5](docs/rhiza-operator-integration.md#embedded-guardonly)
   requires a fresh NoPVC installation. It cannot reconstruct the original
   command after Pod loss, and async recovery can lose acknowledged writes.
   These are distinct installations, not a scale-up or migration path.
@@ -125,8 +124,6 @@ The product's highest-level vocabulary and boundaries are defined by the
   immutable Ontology revisions through `spec.publish` and Task `ontology_context`.
   Domain Event instances use schema-validated `event.emit`; Functions validate
   and emit pinned Event revisions. Composite Functions execute pinned Workflows.
-  Object search uses the external Meilisearch projection populated by
-  `cmd/search-syncer`; the server enforces the workspace filter on every request.
   Restarting the syncer rebuilds the active workspace from an object-only snapshot,
   clearing obsolete search documents before indexing current objects.
 - Fresh databases use 22 application tables and schema identity
@@ -148,7 +145,6 @@ Build the runtime images:
 
 ```bash
 docker build --target server -t compos-server:local .
-docker build --target search-syncer -t compos-search-syncer:local .
 ```
 
 Run the supported single-node server on `127.0.0.1:7878` with a Docker volume:
@@ -168,8 +164,6 @@ schedule verified backups outside the node. The server does not perform user
 authentication; place it behind the deployment's trusted gateway if access control
 is required.
 
-The `search-syncer` image consumes the server's object projection and writes
-the Meilisearch index. See
 [the storage and deployment contract](docs/reverse-spec/05-storage-deployment.md)
 and [the API/search contract](docs/reverse-spec/06-api-search.md) for their
 required environment and data prerequisites.
@@ -200,7 +194,7 @@ remaining notice review.
 The `verify server binaries` workflow builds `composd` for Linux and macOS on
 amd64 and arm64, with CGO disabled. It tests SQLite and Rhiza writes,
 reads and restart recovery using each extracted archive on a matching runner.
-These archives contain the server; `compos-search-syncer` is a separate binary.
+These archives contain the server binary.
 After all jobs pass, the `composd-candidate` workflow artifact contains four archives,
 their licenses, `SHA256SUMS`, and `SOURCE_SHA`. A pull request run normally
 builds GitHub's synthetic merge commit, recorded in `SOURCE_SHA`; it is a

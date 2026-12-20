@@ -13,11 +13,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags="-s -w" -o /out/compos-server ./cmd/server
 
-FROM go-build AS go-tools
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/compos-search-syncer ./cmd/search-syncer
-
 FROM debian:trixie-slim AS server
 
 RUN apt-get update \
@@ -41,10 +36,3 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -fsS http://127.0.0.1:7878/api/v1/health >/dev/null || exit 1
 
 CMD ["compos-server"]
-
-FROM gcr.io/distroless/static-debian13:nonroot AS search-syncer
-
-COPY --from=go-tools /out/compos-search-syncer /usr/local/bin/compos-search-syncer
-COPY LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt /usr/share/doc/compos/
-
-ENTRYPOINT ["/usr/local/bin/compos-search-syncer"]

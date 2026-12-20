@@ -66,9 +66,8 @@ guard_read() {
   cat "$tmp/observed"
 }
 if [ "$recovery_mode" = OFF ]; then
-  # Allow async publication to settle; elapsed time is not proof of publication.
-  sleep 60
-  k annotate svc compos-http "rhiza.mrchypark.dev/recover-source-uid=$cluster_uid"
+  echo 'manual OFF cutover via recover-source-uid was removed in Rhiza v0.48.5; use automaticRecovery=A/B' >&2
+  exit 2
 else
   . "$root/scripts/kiri-rhiza-auto.sh"
 fi
@@ -79,9 +78,8 @@ while :; do
   [ "$target_uid" = "$cluster_uid" ] || break
   n=$((n+1)); [ "$n" -lt 150 ] || exit 1; sleep 2
 done
-jq -e --arg uid "$cluster_uid" --arg mode "$recovery_mode" '
- .metadata.annotations | .["rhiza.mrchypark.dev/recovery-source"]==$uid and
- ($mode=="OFF" or (has("rhiza.mrchypark.dev/recover-source-uid")|not))' "$evidence/service.json" >/dev/null
+jq -e --arg uid "$cluster_uid" '
+ .metadata.annotations | .["rhiza.mrchypark.dev/recovery-source"]==$uid' "$evidence/service.json" >/dev/null
 guard_read rhizaclusters > "$evidence/generations.json"
 jq -e --arg uid "$cluster_uid" --arg target "$target_uid" --arg svc "$service_uid" --arg mode "$recovery_mode" '
  .items[] | select(.metadata.uid==$uid and .spec.automaticRecovery==$mode) | .status.authority.transition |

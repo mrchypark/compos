@@ -1,8 +1,4 @@
 .tmp/
 
-# Binaries
-/search-syncer
-/search-syncer-linux
-
 # OpenCode state
 .opencode/

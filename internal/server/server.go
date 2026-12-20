@@ -37,11 +37,6 @@ type Server struct {
 	workflowWake            chan struct{}
 	workflowCancel          context.CancelFunc
 	workflowDone            chan struct{}
-	searchURL               string
-	searchIndex             string
-	searchKey               string
-	searchClient            *http.Client
-	searchSyncerWorkspaceID string
 	reactiveFresh           sync.Map
 	reactiveScanMu          sync.Mutex
 	reactiveCursors         [2]reactiveCursor
@@ -50,7 +45,6 @@ type Server struct {
 func New(s *store.Store) *Server {
 	server := &Server{
 		store: s, kernel: kernel.NewStoreExecutor(s), mux: http.NewServeMux(),
-		searchClient: &http.Client{Timeout: 10 * time.Second},
 	}
 	server.routes()
 	server.enableWorkflowScheduler()
@@ -82,7 +76,6 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("POST /internal/v1/rhiza/recover-sql", s.recoverRhizaSQL)
 	s.mux.HandleFunc("GET /api/v1/health", s.health)
-	s.mux.HandleFunc("GET /api/v1/search-syncer/workspace", s.searchSyncerWorkspace)
 	s.mux.HandleFunc("POST /api/v1/workspaces", s.createWorkspace)
 	s.mux.HandleFunc("POST /api/v1/workspace-creation-result", s.resolveWorkspaceCreation)
 	s.mux.HandleFunc("POST /api/v1/kernel/command-result", s.resolveCommand)
@@ -122,21 +115,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/object-types/{object_type_id}/schema-revisions", s.schemaRevisions)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/projection/events", s.projectionEvents)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{workspace_id}/projection/snapshot", s.projectionSnapshot)
-	s.mux.HandleFunc("POST /api/v1/workspaces/{workspace_id}/search", s.search)
-}
-
-// ConfigureSearchSyncer selects the workspace exposed to the search syncer.
-func (s *Server) ConfigureSearchSyncer(workspace string) error {
-	s.searchSyncerWorkspaceID = strings.TrimSpace(workspace)
-	return nil
-}
-
-func (s *Server) searchSyncerWorkspace(w http.ResponseWriter, r *http.Request) {
-	if s.searchSyncerWorkspaceID == "" {
-		problem(w, 503, "workspace_unavailable", "configuration", false, "search workspace is not configured")
-		return
-	}
-	write(w, 200, map[string]any{"workspace_id": s.searchSyncerWorkspaceID})
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

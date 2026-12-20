@@ -13,12 +13,12 @@ Pods. Do not use it with production workloads or existing user data.
 | 1 | [Local DR](rhiza-dr.md#new-installation) | Async archive, no operator |
 | 3 | [Managed RhizaCluster](../deploy/rhiza-managed/compos.example.yaml) | Three voters, experimental only, automatic recovery OFF; no automatic generation DR |
 
-The [v0.42.0 cluster CRD](https://github.com/mrchypark/rhiza/blob/v0.42.0/deploy/operator/cluster-crd.yaml#L125)
+The [v0.48.5 cluster CRD](https://github.com/mrchypark/rhiza/blob/v0.48.5/deploy/operator/cluster-crd.yaml)
 requires **3–64** for v1alpha2 `spec.replicas`. Compos targets only 3 in
 managed mode. Neither the observed `status.replicas` nor a one-Pod Deployment
 changes that constraint. Do not scale between these examples.
 
-In v0.42.0, GuardOnly uses Rhiza's managed scaling path. Install the matching
+In v0.48.5, GuardOnly uses Rhiza's managed scaling path. Install the matching
 CRDs and operator RBAC first. For managed replica changes, update
 `RhizaCluster.spec.replicas`, never the generated Deployment. Do not start a
 replica change during guarded recovery or trigger recovery during scaling.
@@ -61,7 +61,7 @@ managed recovery, HA, or a procedure for migrating existing data.
 
 ### Three Pods: managed
 
-For isolated experiments only, Compos can open Rhiza v0.42.0 in-process through
+For isolated experiments only, Compos can open Rhiza v0.48.5 in-process through
 `managedruntime.OpenAppFromEnvironment` and its single managed Host.
 The operator injects `RHIZA_CLUSTER_UID`, which selects managed mode
 automatically. Set
@@ -115,7 +115,7 @@ them. v0.39.0 fixed learners are non-voting and do not replace the three voters
 or supply durable intent storage. v0.40.0 archive compression and inline tails
 remain disabled for managed clusters, where inline tails are unsupported.
 
-This is not a migration of existing Rhiza data. Rhiza v0.42.0 supports fresh
+This is not a migration of existing Rhiza data. Rhiza v0.48.5 supports fresh
 Local storage or new clusters with unused archive prefixes; mixed-version HA,
 in-place rolling upgrades, and reuse of old WAL or archive state are unsupported.
 Preserve existing cluster data and use a logical export and import into a new
@@ -124,10 +124,10 @@ parity or production DR.
 
 ## Embedded GuardOnly
 
-**Separate, isolated drill only.** The v0.42.0 SDK exposes
-[`V1Alpha2GuardOnlyProfile`](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.42.0/pkg/operator#V1Alpha2GuardOnlyProfile)
-and [embedded probe handlers](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.42.0/pkg/managedruntime#WithGuardProbe).
-The bundled [operator README](https://github.com/mrchypark/rhiza/blob/v0.42.0/deploy/operator/README.md#guarded-reference-host-recovery)
+**Separate, isolated drill only.** The v0.48.5 SDK exposes
+[`V1Alpha2RuntimeProfile`](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.48.5/pkg/operator#V1Alpha2RuntimeProfile)
+and [embedded probe handlers](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.48.5/pkg/managedruntime#WithGuardProbe).
+The bundled [operator README](https://github.com/mrchypark/rhiza/blob/v0.48.5/deploy/operator/README.md#guarded-reference-host-recovery)
 still describes reference hosts only. Neither the SDK pin nor installing Helm
 proves that the running operator and Compos image implement this contract.
 Never convert an existing deployment in place.
@@ -135,7 +135,7 @@ Never convert an existing deployment in place.
 ### Prepare the isolated deployment
 
 1. Use a new dedicated namespace, fresh archive prefix, exclusive credentials
-   and **three NoPVC voters**. Review the v0.42.0 operator and both CRDs
+   and **three NoPVC voters**. Review the v0.48.5 operator and both CRDs
    from the pinned SDK. Render offline from the Compos root:
 
    ```sh
@@ -145,31 +145,33 @@ Never convert an existing deployment in place.
 
    The chart formats a tag, not a bare digest. In the reviewed render pin
    **both** operator image and runtime `InitImage` to
-   `ghcr.io/mrchypark/rhiza-operator@sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888`.
+   `ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375`.
    Install only in the approved test context. Verify existing shared CRDs;
    never replace them or adopt another release. Stop on incompatibility.
-2. Review [guard-only-rbac.yaml](https://github.com/mrchypark/rhiza/blob/v0.42.0/deploy/operator/guard-only-rbac.yaml)
+2. Review [guard-only-rbac.yaml](https://github.com/mrchypark/rhiza/blob/v0.48.5/deploy/operator/guard-only-rbac.yaml)
    with the actual namespace, operator and host accounts and `compos-http`
    Service. Omit reference SQL Secret access. Check namespace-wide creation,
    host token issuance, anchor access and cluster-scoped self-review. Do not
    overwrite shared bindings. Stop if required permissions cannot be isolated.
 3. Prepare a private, immutable Secret `compos-runtime`, key `runtime.json`.
-   Set `EmbeddedRuntime: true`, omit `GuardOnly.SQLSecret`, and match
+   Use the flattened v0.48.5 `V1Alpha2RuntimeProfile` schema (omit the removed
+   `EmbeddedRuntime`, `GuardOnly`, and `SQLSecret` fields), and match
    `ProfileSecretName`, `ApplicationProtocol` and `EvidenceFormat` to the
    examples. Keep `Storage.enable_reconfiguration: true`. Replace all
    placeholders including the private admin bearer token. Never commit the
    Secret. Use this exact combination for the async drill:
 
-   | Storage.objstore_durability | GuardOnly.Version | GuardOnly.Policy.allowDataLoss |
+   | Storage.objstore_durability | Derived guard version | Policy.allowDataLoss |
    | --- | --- | --- |
    | `async` | `async-guard-v1` | `true` |
+   | `before-ack` | `before-ack-guard-v1` | `false` |
 
    Keep the bounded grace, cooldown and daily limit. Keep
    `automaticRecovery: "OFF"` for manual operation. A/B can seal a healthy
    source during operator isolation. Even manual async recovery can discard
    acknowledged writes beyond the sealed prefix. Do not weaken before-ack
    durability tests or use this profile where ACK loss is unacceptable.
-4. Match `GuardOnly.WriterImage` exactly to the sole Compos container image
+4. Match top-level `WriterImage` exactly to the sole Compos container image
    by trusted `@sha256` digest. In the isolated CR set literal environment
    values `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true` and
    `COMPOS_BIND=:8080`. Set the named HTTP container port, readiness
@@ -194,11 +196,10 @@ Never convert an existing deployment in place.
    test writes. Block client traffic, background work and external effects.
    Check archive publication independently and reconcile uncertain requests.
    Stop on missing evidence or unacceptable potential loss.
-3. **The source seal is irreversible.** Only for the authorized disposable
-   source, recheck the source and Service UIDs immediately before setting the
-   stable Service annotation `rhiza.mrchypark.dev/recover-source-uid`
-   to that exact UID. Do not use a generic recovery CR, delete voters or
-   manually redirect the Service.
+3. **The source seal is irreversible.** Rhiza v0.48.5 removed the
+   `rhiza.mrchypark.dev/recover-source-uid` Service annotation trigger; use
+   `automaticRecovery: "A"` or `"B"` for guarded automatic recovery drills. Do
+   not use a generic recovery CR, delete voters or manually redirect the Service.
 4. Verify the source seal, new generation and anchor, three new Ready voters
    and Service endpoints exclusively on the replacement. Check the old Pods
    directly: both writes and strong reads must be rejected. A timeout or an
@@ -216,18 +217,18 @@ request payloads or transfer the process-local pending gate to another Pod.
 ### Automatic GuardOnly drill (A; optional B)
 
 Use the [Kiri test procedure](../scripts/kiri-rhiza-recovery-plan.md#automatic-guardonly-ab)
-instead of the manual trigger above. A and B use the same v0.42.0 automatic
+instead of the manual trigger above. A and B use the same v0.48.5 automatic
 path. Exercise A first; report B only if run on a separate fresh source.
 Check the live CR against the chosen policy and the
-immutable profile against the public v0.42.0 GuardOnly type. Set
-`GuardOnly.Policy.failureGraceSeconds=8` only in the disposable profile
+immutable profile against the public v0.48.5 `V1Alpha2RuntimeProfile` type. Set
+`Policy.failureGraceSeconds=8` only in the disposable profile
 before Secret creation. Record the
 official chart, CRDs, GuardOnly RBAC and running operator/init image digests.
 
 1. With three healthy voters, verify the stable Service selects the source
    UID at generation `0`. Wait for the operator to set
    `rhiza.mrchypark.dev/embedded-guard-armed` on that Service. Capture the
-   hash, not a Boolean. Never write it or set `recover-source-uid`.
+   hash, not a Boolean. Never write it manually.
 2. After arming, isolate only the operator from the three original voters
    for at most 120 seconds with bidirectional NetworkChaos. This tests loss
    of operator visibility, not loss of voter quorum. Correlate the operator's
@@ -240,7 +241,7 @@ official chart, CRDs, GuardOnly RBAC and running operator/init image digests.
    generation `0`, no transition, `automaticRecovery: "OFF"` and three Ready voters.
 3. Check the same Service UID now selects only that target at generation
    `0`. Under `rhiza.mrchypark.dev/`, `recovery-source` must name the
-   original UID; `embedded-guard-armed`, `recover-source-uid` and
+   original UID; `embedded-guard-armed` and
    `quorum-lost-since` must be absent at cutover. Verify routing, data and
    fencing separately as in manual step 4. A switch alone does not prove
    live-source fencing or continued automatic recovery.
