@@ -8,8 +8,6 @@ flowchart LR
     Server --> Kernel["Go Kernel"]
     Kernel -->|"atomic SQL"| Store["SQLite or embedded Rhiza"]
     Store --> Events["projection events"]
-    Events --> Syncer["search-syncer"]
-    Syncer --> Search["Meilisearch object projection"]
 ```
 
 The Go server and Kernel are the only canonical runtime. `standalone/sqlite`
@@ -57,14 +55,14 @@ external deployment system.
 4. SQLite commits in one transaction. Rhiza commits canonical state, command
    ledger, activities, outbox and projection events in one bounded SQL batch.
 5. The HTTP response depends only on the canonical commit. External execution
-   and search indexing may still be pending.
+   may still be pending.
 
 ## Read and projection path
 
-Canonical object and command reads use SQL. Meilisearch is an external derived
-index rebuilt by `search-syncer`; it is not a source of business truth. The
-server enforces the workspace filter and removes hits without a valid
-`object_id`. Knowledge belongs outside Compos; generic Ontology specs remain.
+Canonical object and command reads use SQL. `projection_events` and projection
+snapshots remain available as feeds for external consumers; the built-in
+`search-syncer` and Meilisearch proxy have been removed. Knowledge belongs
+outside Compos; generic Ontology specs remain.
 
 ## Forbidden paths
 

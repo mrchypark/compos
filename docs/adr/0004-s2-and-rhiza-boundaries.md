@@ -3,6 +3,8 @@
 Status: accepted removal, 2026-09-06. The user explicitly approved removing S2
 and `compos audit sync`, including the CLI surface. Source baseline: `210a46a`
 plus the local audit fixes and this removal; not yet a deployed release.
+Note (2026-12-21): historical snapshot — the CLI, `cmd/search-syncer`, and
+Meilisearch search proxy were removed in later releases.
 
 ## Conclusion
 

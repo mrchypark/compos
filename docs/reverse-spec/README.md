@@ -16,7 +16,7 @@ Compos의 HTTP 동작에는 authentication mode가 없다. 기본이자 유일�
 | [02 정의·Work](02-definitions-work.md) | spec kinds, Task/Work, submit changes, Function/Agent/Workflow, Journal, Event | 교차 검토 완료. callback result의 failed/cancelled null 허용 수정이 본문에 반영된 것을 확인 |
 | [04 자동화·연동](04-automation-integrations.md) | ReactiveRule, expression, scheduler, adapter, Executor outbox/callback | 교차 검토 완료. 실패 정책 route의 human-only 제약 반영 |
 | [05 저장](05-storage-deployment.md) | SQLite/Rhiza, v7 identity·구형 DB 거부, 22개 테이블, 업무 import/export | 새 DDL 22개 정적 대조. 라이브 검증 없음 |
-| [06 API·검색](06-api-search.md) | HTTP route/registry inventory, typed pagination, search-syncer와 검색 속성 | 소스 대조 |
+| [06 API·Projection](06-api-search.md) | HTTP route/registry inventory, typed pagination, projection feed (`search-syncer`·Meilisearch 제거됨) | 소스 대조 |
 
 00·01·02·04·05·06장의 파일과 목적·경계·연결 장·테스트 근거 및 공백 절을 확인했다. 위 peer review는 장 사이의 계약을 대조한 제한적 검토이며 전체 의미 검증, 정식 EGM Goldfish 리뷰, 내용 승인 또는 테스트 통과를 뜻하지 않는다. 오래된 README/spec 설명과 충돌하면 현재 코드를 우선하고 차이를 기록한다.
 
@@ -29,8 +29,7 @@ Compos의 HTTP 동작에는 authentication mode가 없다. 기본이자 유일�
 | 업무 규칙 발행·실행 | Task 등 spec 발행 → pinned Work open → route → submit/invoke → 완료/취소 | 02, 04 / [Work](../../internal/kernel/work.go#L918) |
 | 일괄 업무 변경 | work.submit.changes와 client refs → 원자적 변경·생성 ID 반환 | 02, 05 / [work changes](../../internal/kernel/work_changes.go#L1) |
 | 자동화와 외부 실행 | 커밋 이벤트 → 규칙 평가/Workflow → Kernel intent → outbox → callback 증거·결과 | 04 / [rules](../../internal/server/reactive_rule.go#L27), [Executor](../../internal/server/executor.go#L1) |
-| 검색과 재구축 | SQL snapshot/event → Meilisearch → workspace 제한·객체 결과만 반환 | 06 / [sync](../../cmd/search-syncer/main.go#L140), [search](../../internal/server/search.go#L28) |
-| 한국어 제목 검색 | title → 초성·자모·혼합 검색 표현 생성 → 등록된 searchable 속성으로 검색 | 06 / [정규화](../../internal/korean/korean.go#L138), [생성 필드](../../cmd/search-syncer/main.go#L460), [검색 속성](../../cmd/search-syncer/main.go#L249) |
+| projection 피드 | SQL snapshot/event → 외부 소비자 (`search-syncer`/Meilisearch/내장 `internal/korean` 제거됨) | 06 |
 | 새 DB·재시작 | 새 v7 DDL 초기화 또는 동일 identity 재개방; 구형 DB 거부 | 05 / [identity](../../internal/store/store.go#L20) |
 
 ## 모든 장에 적용하는 구분
