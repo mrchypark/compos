@@ -174,8 +174,6 @@ github.com/kr/text v0.2.0 h1:5Nx0Ya0ZqY2ygV366QzturHI13Jq95ApcVaJBhpS+AY=
 github.com/kr/text v0.2.0/go.mod h1:eLer722TekiGuMkidMxC/pM04lWEeraHUUmBw8l2grE=
 github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
-github.com/meilisearch/meilisearch-go v0.38.1 h1:tCDB9MxEjg47hHJtyy+99bAbeseNEEAS9G4G6x98Wks=
-github.com/meilisearch/meilisearch-go v0.38.1/go.mod h1:vi4bSmVD3Gc3jnqDoWfTr2ep10VUyaFXRWG5npY2xUk=
 github.com/minio/crc64nvme v1.1.1 h1:8dwx/Pz49suywbO+auHCBpCtlW1OfpcLN7wYgVR6wAI=
 github.com/minio/crc64nvme v1.1.1/go.mod h1:eVfm2fAzLlxMdUGc0EEBGSMmPwmXD5XiNRpnu9J3bvg=
 github.com/minio/md5-simd v1.1.2 h1:Gdi1DZK69+ZVMoNHRXJyNcxrMA4dSxoYHZSQbirFg34=
@@ -257,8 +255,6 @@ github.com/thanos-io/objstore v0.0.0-20261120121752-6b4540136f59 h1:H1RbfztCOoHf
 github.com/thanos-io/objstore v0.0.0-20261120121752-6b4540136f59/go.mod h1:BYDx8ypaz5YS8Y+1FwzDx/e7Yh+J7fRvFgy6Z8Vw3V4=
 github.com/tinylib/msgp v1.6.5 h1:iAH6XTP7BpzErjBZlujJQXxA+GmRi2YWs6M4KdLtNbE=
 github.com/tinylib/msgp v1.6.5/go.mod h1:RSp0LW9oSxFut3KzESt5Voq4GVWyS+PSulT77roAqEA=
-github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
-github.com/xyproto/randomstring v1.0.5/go.mod h1:rgmS5DeNXLivK7YprL0pY+lTuhNQW3iGxZ18UQApw/E=
 github.com/zeebo/xxh3 v1.2.1 h1:67W18w/+gLuaatnXntsbCnNXSPlVvsZ3IA1psG2Yea8=
 github.com/zeebo/xxh3 v1.2.1/go.mod h1:Ixz7D6573Znr/qeF4abgw0rLO/D2WsgAjKl9Z1IwJak=
 go.etcd.io/bbolt v1.5.1 h1:v4da8N7R61m6hI4G2EsIU+ulvUSwtYwH9KYUuQZMX+U=

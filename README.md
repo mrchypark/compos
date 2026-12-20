@@ -57,7 +57,6 @@ The product's highest-level vocabulary and boundaries are defined by the
 ## Target Layout
 
 - `cmd/server`: Go API server.
-- `cmd/search-syncer`: Meilisearch projection worker.
 - `internal/kernel`: Go Kernel command runtime.
 - `internal/store`: canonical DDL and local SQLite connection policy.
 - `docs/adr`: binding architectural decisions.
@@ -125,8 +124,6 @@ The product's highest-level vocabulary and boundaries are defined by the
   immutable Ontology revisions through `spec.publish` and Task `ontology_context`.
   Domain Event instances use schema-validated `event.emit`; Functions validate
   and emit pinned Event revisions. Composite Functions execute pinned Workflows.
-  Object search uses the external Meilisearch projection populated by
-  `cmd/search-syncer`; the server enforces the workspace filter on every request.
   Restarting the syncer rebuilds the active workspace from an object-only snapshot,
   clearing obsolete search documents before indexing current objects.
 - Fresh databases use 22 application tables and schema identity
@@ -148,7 +145,6 @@ Build the runtime images:
 
 ```bash
 docker build --target server -t compos-server:local .
-docker build --target search-syncer -t compos-search-syncer:local .
 ```
 
 Run the supported single-node server on `127.0.0.1:7878` with a Docker volume:
@@ -168,8 +164,6 @@ schedule verified backups outside the node. The server does not perform user
 authentication; place it behind the deployment's trusted gateway if access control
 is required.
 
-The `search-syncer` image consumes the server's object projection and writes
-the Meilisearch index. See
 [the storage and deployment contract](docs/reverse-spec/05-storage-deployment.md)
 and [the API/search contract](docs/reverse-spec/06-api-search.md) for their
 required environment and data prerequisites.
@@ -200,7 +194,7 @@ remaining notice review.
 The `verify server binaries` workflow builds `composd` for Linux and macOS on
 amd64 and arm64, with CGO disabled. It tests SQLite and Rhiza writes,
 reads and restart recovery using each extracted archive on a matching runner.
-These archives contain the server; `compos-search-syncer` is a separate binary.
+These archives contain the server binary.
 After all jobs pass, the `composd-candidate` workflow artifact contains four archives,
 their licenses, `SHA256SUMS`, and `SOURCE_SHA`. A pull request run normally
 builds GitHub's synthetic merge commit, recorded in `SOURCE_SHA`; it is a

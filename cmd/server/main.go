@@ -26,8 +26,6 @@ func runServer() (result error) {
 	bind := flag.String("bind", env("COMPOS_BIND", "127.0.0.1:3000"), "listen address")
 	database := flag.String("database", env("COMPOS_SQLITE_PATH", "compos.sqlite"), "SQLite database path")
 	conductor := flag.String("conductor", env("COMPOS_CONDUCTOR_URL", ""), "optional Conductor execution service URL")
-	searchURL := flag.String("meilisearch", env("COMPOS_MEILISEARCH_URL", ""), "optional Meilisearch URL")
-	searchIndex := flag.String("search-index", env("COMPOS_MEILISEARCH_INDEX_UID", "compos-objects"), "Meilisearch index UID")
 	backup := flag.String("backup", "", "write an online backup and exit")
 	flag.Parse()
 	shutdown, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -91,13 +89,6 @@ func runServer() (result error) {
 	}()
 	handler := server.New(db)
 	defer func() { result = errors.Join(result, handler.Close()) }()
-	syncerWorkspaceID := os.Getenv("COMPOS_SEARCH_SYNCER_WORKSPACE_ID")
-	if err := handler.ConfigureSearchSyncer(syncerWorkspaceID); err != nil {
-		return err
-	}
-	if err := handler.EnableSearch(*searchURL, *searchIndex, os.Getenv("COMPOS_MEILISEARCH_API_KEY")); err != nil {
-		return err
-	}
 	if *conductor != "" {
 		if err := handler.EnableConductor(*conductor, os.Getenv("COMPOS_CONDUCTOR_TOKEN")); err != nil {
 			return err

@@ -6,7 +6,6 @@ require (
 	cloud.google.com/go/storage v1.72.0
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
 	github.com/google/uuid v1.6.0
-	github.com/meilisearch/meilisearch-go v0.38.1
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/mrchypark/rhiza v0.48.5
 	github.com/ncruces/go-sqlite3 v0.39.0
