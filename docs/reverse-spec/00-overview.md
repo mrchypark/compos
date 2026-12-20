@@ -10,7 +10,7 @@ Compos의 공통 실행 경계, 명령의 성공·실패·중복 처리, 정본�
 
 | 구성 | 현재 역할 | 소스 |
 |---|---|---|
-| Go API 서버 | 인증 gate 없는 HTTP 제어·읽기 API, Kernel 제출, Workflow/ReactiveRule 스케줄러, 선택적 Conductor dispatch를 제공한다. | [서버 생성](../../internal/server/server.go#L41), [HTTP 처리](../../internal/server/server.go#L54) |
+| Go API 서버 | 인증 gate 없는 HTTP 제어·읽기 API, Kernel 제출, Workflow/ReactiveRule 스케줄러, 선택적 Executor dispatch를 제공한다. | [서버 생성](../../internal/server/server.go#L41), [HTTP 처리](../../internal/server/server.go#L54) |
 | Go Kernel | 명령 형식, 사전조건, 도메인 규칙을 검증하고 actor attribution과 함께 정본 변경을 커밋한다. | [Executor](../../internal/kernel/executor.go#L59) |
 | 내장 Rhiza / SQLite | Rhiza 설정 시 프로세스 내 SQL 런타임을 연다. 그렇지 않으면 로컬 SQLite를 사용한다. | [저장소 선택](../../cmd/server/main.go#L34) |
 | Meilisearch + search-syncer | 객체 검색용 외부 파생 인덱스다. SQL 업무 정본을 대체하지 않는다. | [동기화](../../cmd/search-syncer/main.go#L140) |
@@ -66,7 +66,7 @@ Compos의 공통 실행 경계, 명령의 성공·실패·중복 처리, 정본�
 
 ## 테스트 근거와 검증 공백
 
-[객체 갱신 pin 테스트](../../internal/kernel/executor_test.go#L104)와 [Kernel 순서 테스트](../../internal/kernel/rhiza_test.go#L58)는 의도된 계약을 설명한다. 다중 노드 failover, 실제 Conductor·Meilisearch, 재시작 복구는 이 문서 작성에서 검증하지 않았다.
+[객체 갱신 pin 테스트](../../internal/kernel/executor_test.go#L104)와 [Kernel 순서 테스트](../../internal/kernel/rhiza_test.go#L58)는 의도된 계약을 설명한다. 다중 노드 failover, 실제 Executor·Meilisearch, 재시작 복구는 이 문서 작성에서 검증하지 않았다.
 
 ## 소스 지도
 

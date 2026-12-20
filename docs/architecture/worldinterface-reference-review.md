@@ -6,7 +6,7 @@
 검토 기준은 `zed-colonel/worldinterface`의 2026-06-09 커밋
 [`f48df82e`](https://github.com/zed-colonel/worldinterface/tree/f48df82e98203fa94c86eecae60425205c3e00e9)이다.
 공개 저장소는 릴리스와 태그가 없고 소수 기여자가 만든 초기 단계 프로젝트다.
-따라서 Compos 또는 Conductor의 의존성이나 포크 후보가 아니라 설계 참고 자료로만
+따라서 Compos 또는 Executor의 의존성이나 포크 후보가 아니라 설계 참고 자료로만
 사용한다.
 
 ## 결론
@@ -61,22 +61,22 @@ FlowSpec
 
 ## Compos 적용 결정
 
-| 주제 | 결정 | Compos/Conductor 적용 |
+| 주제 | 결정 | Compos/Executor 적용 |
 | --- | --- | --- |
 | 결정적 파생 ID | 채택 | Function invocation은 canonical command/execution request ID를 semantic idempotency identity로 사용한다. attempt ID는 fencing과 감사에만 쓴다. |
 | output-before-completion | 채택 | inbound callback evidence append, terminal Journal fact, Task completion 평가 순서를 reducer transaction으로 보장한다. |
 | durable facts 기반 eligibility | 채택 | `World + pinned SpecRevision + Journal facts` projection으로 계산한다. 별도 coordinator state는 두지 않는다. |
-| immutable boundary receipt | 조정 채택 | Compos Journal/inbound evidence와 Conductor attempt evidence에 나눠 보존한다. 양쪽 DB를 공유하지 않는다. |
+| immutable boundary receipt | 조정 채택 | Compos Journal/inbound evidence와 Executor attempt evidence에 나눠 보존한다. 양쪽 DB를 공유하지 않는다. |
 | connector descriptor | 원칙만 참고 | 새 descriptor 모델을 만들지 않는다. 기존 pinned handler/version/operation/connection이면 충분하다. |
 | compile/admission diagnostics | 채택 | Function/Workflow revision publish 시 graph, schema, binding, operation, version과 capability 요구를 모아 검증한다. |
 | pure transform/branch | 제한 채택 | Compos가 workflow를 leaf Function/Task로 전개한다. 프로세스 안에서 원자적으로 끝나는 조합만 하나의 pinned native handler로 패키징한다. |
 | ingress-first durability | 채택 | webhook/adapter/callback evidence를 append한 뒤 Kernel reducer가 canonical mutation을 수행한다. |
-| ActionQueue DAG runtime | 거절 | Conductor에는 leaf ExecutionRequest만 보낸다. 두 번째 workflow/control plane을 만들지 않는다. |
+| ActionQueue DAG runtime | 거절 | Executor에는 leaf ExecutionRequest만 보낸다. 두 번째 workflow/control plane을 만들지 않는다. |
 | 별도 ContextStore | 거절 | Compos canonical SQL의 Journal/World projection이 canonical truth다. 두 저장소의 backup/recovery 결합을 만들지 않는다. |
 | connector name hot-load | 거절 | mutable name이 아니라 `handler_key@version`과 immutable artifact digest를 pin한다. |
 | marker-file exactly-once | 거절 | side effect와 marker 사이 crash window가 있다. provider idempotency key, fencing, reducer dedupe로 처리한다. |
 | unauthenticated invoke/webhook | 거절 | service token, workspace scope, operation/connection scope를 trust boundary에서 검증한다. |
-| broad shell/filesystem connector | 거절 | Compos Kernel에는 넣지 않는다. 필요한 runtime effect는 Conductor의 격리·capability policy 아래 둔다. |
+| broad shell/filesystem connector | 거절 | Compos Kernel에는 넣지 않는다. 필요한 runtime effect는 Executor의 격리·capability policy 아래 둔다. |
 
 ## Compos 문서 계약에 반영할 요구사항
 
@@ -92,7 +92,7 @@ FlowSpec
 4. Task completion expression을 terminal fact와 output contract에 대해 평가한다.
 5. Journal append나 completion projection 중 하나라도 실패하면 전부 rollback한다.
 
-Conductor가 output을 가졌다는 사실만으로 Task를 완료하지 않는다. Compos가 callback
+Executor가 output을 가졌다는 사실만으로 Task를 완료하지 않는다. Compos가 callback
 evidence를 durable하게 받아 reducer가 terminal fact를 확정한 뒤에만 완료한다.
 
 ### P0: semantic identity와 audit identity 분리
@@ -120,7 +120,7 @@ Function binding과 ExecutionRequest의 기존 필드만 사용한다.
 - timeout/retry policy
 - workspace와 idempotency key
 
-Conductor는 input 안의 operation으로 pinned operation을 덮어쓰지 않는다. 두 값이
+Executor는 input 안의 operation으로 pinned operation을 덮어쓰지 않는다. 두 값이
 함께 오면 반드시 같아야 한다. `read/list/search`만 현재 retry policy를 사용할 수
 있고 나머지 connector operation은 provider idempotency가 별도로 증명되기 전까지
 실행 예산을 1회로 고정한다. lease recovery도 같은 retry budget을 적용한다. mutation
@@ -160,15 +160,15 @@ adapter/webhook은 요청을 orchestration보다 먼저 append하지만 raw head
 저장하지 않는다. 인증 header, cookie, token은 allowlist 밖에서 제거하고 필요한
 provider event ID, workspace, subject, canonical body digest와 검증 결과만 보존한다.
 
-## Conductor 경계 요구사항
+## Executor 경계 요구사항
 
-Conductor는 Compos가 해석한 leaf ExecutionRequest만 실행한다.
+Executor는 Compos가 해석한 leaf ExecutionRequest만 실행한다.
 
 - native: registered `handler_key@version`
 - connector: pinned `connector.invoke` handler version + provider/operation/connection/input
 - dynamic: pinned source/artifact digests + runtime ABI + capability/resource policy
 
-Conductor가 소유할 것은 handler registry, connector provider, lease/retry/fencing,
+Executor가 소유할 것은 handler registry, connector provider, lease/retry/fencing,
 cancellation, timeout, sandbox/capability enforcement와 attempt evidence다. Compos canonical SQL을
 직접 수정하거나 workflow eligibility를 판단하지 않는다. terminal callback은
 `workspace_id`, `execution_request_id`, pinned handler/version, terminal status,
@@ -210,4 +210,4 @@ canonical result/error digest와 fencing에 필요한 attempt evidence를 포함
 현재 Compos에는 이 검토 때문에 새 table, runtime, connector, dependency를 추가하지
 않는다. 기존 헌법이 이미 같은 원칙을 더 작은 canonical model로 표현한다. 후속
 구현은 위 P0/P1 중 현행 계약에 없는 항목이 실제 사용자 시나리오에서 필요하고,
-Compos-Conductor contract test로 검증할 수 있을 때만 추가한다.
+Compos-Executor contract test로 검증할 수 있을 때만 추가한다.

@@ -283,7 +283,7 @@ func (s *Server) dispatchReactiveBatch(ctx context.Context, status string, curso
 		}
 		if commandErr == nil {
 			if evaluation.Command.CommandType == "function.invoke" {
-				s.wakeConductor()
+				s.wakeExecutor()
 			}
 			s.wakeWorkflow()
 		}

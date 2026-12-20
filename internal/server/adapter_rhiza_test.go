@@ -37,7 +37,7 @@ func TestRhizaAdapterInboundEventConcurrentIdempotency(t *testing.T) {
 		go func(i int) {
 			defer wait.Done()
 			<-start
-			results[i].id, results[i].receivedAt, results[i].created, results[i].err = server.appendAdapterEventRhiza(ctx, fmt.Sprintf("ain_%d", i), "wks_1", "conductor", "cb_same", payloadHash, payload, fmt.Sprintf("2026-01-01T00:00:%02dZ", i))
+			results[i].id, results[i].receivedAt, results[i].created, results[i].err = server.appendAdapterEventRhiza(ctx, fmt.Sprintf("ain_%d", i), "wks_1", "executor", "cb_same", payloadHash, payload, fmt.Sprintf("2026-01-01T00:00:%02dZ", i))
 		}(i)
 	}
 	close(start)
@@ -58,11 +58,11 @@ func TestRhizaAdapterInboundEventConcurrentIdempotency(t *testing.T) {
 	if created != 1 {
 		t.Fatalf("created=%d", created)
 	}
-	if _, _, _, err := server.appendAdapterEventRhiza(ctx, "ain_changed", "wks_1", "conductor", "cb_same", sha([]byte(`{"callback_id":"changed"}`)), `{"callback_id":"changed"}`, "2026-01-02T00:00:00Z"); err == nil || err.Error() != "adapter event idempotency conflict" {
+	if _, _, _, err := server.appendAdapterEventRhiza(ctx, "ain_changed", "wks_1", "executor", "cb_same", sha([]byte(`{"callback_id":"changed"}`)), `{"callback_id":"changed"}`, "2026-01-02T00:00:00Z"); err == nil || err.Error() != "adapter event idempotency conflict" {
 		t.Fatalf("changed payload error=%v", err)
 	}
 	var rows int
-	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM adapter_inbound_events WHERE workspace_id='wks_1' AND adapter_id='conductor' AND inbound_event_id='cb_same'`).Scan(&rows); err != nil || rows != 1 {
+	if err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT COUNT(*) FROM adapter_inbound_events WHERE workspace_id='wks_1' AND adapter_id='executor' AND inbound_event_id='cb_same'`).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("rows=%d err=%v", rows, err)
 	}
 }

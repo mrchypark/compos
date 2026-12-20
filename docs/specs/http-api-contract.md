@@ -45,7 +45,7 @@ may route to a Human or cancel after final `function.failed` or `agent.failed`.
 There are no generic timer/message/wait nodes.
 
 `SpecRevision(kind=participant)` stores an AgentDefinition. Routing to its pinned
-revision appends `agent.requested` and a Conductor outbox request. A successful
+revision appends `agent.requested` and a Executor outbox request. A successful
 callback appends `agent.succeeded` and `work.submitted`; a valid
 `submission_valid` result also satisfies ordinary Work. Human and Agent workflow
 routes remain open until the submission carrying the same `workflow_step_id` and
@@ -867,9 +867,9 @@ generation, not an internal OAuth token refresh/CAS version.
 
 These pins do not prove profile ownership, consent or permission.
 
-### Conductor dispatch acknowledgment
+### Executor dispatch acknowledgment
 
-Compos sends durable outbox events to Conductor `POST /v1/events`. A successful
+Compos sends durable outbox events to Executor `POST /v1/events`. A successful
 HTTP response alone does not mark them published: the body must be one JSON
 document of at most 1 MiB, without trailing data, and must
 contain `accepted: true` and exactly one matching acknowledgment per requested
@@ -880,7 +880,7 @@ Accepted execution states are `queued`, `running`, `retry_wait`, `succeeded`,
 `failed`, `timed_out` and `cancelled`; replay can acknowledge an already terminal
 execution. Dispatch acknowledgment is not a terminal Work result.
 
-### Conductor terminal callback
+### Executor terminal callback
 
 ```text
 POST /internal/v1/callbacks
@@ -891,9 +891,9 @@ The callback must include `callback_id`, `workspace_id`,
 `handler_version`, a positive `attempt_count`, RFC3339 `occurred_at`, and a
 terminal `runtime_status`. The server verifies
 that the workspace contains a matching external `function.requested` Journal fact
-and pinned Conductor outbox request, and requires `provider_key` and
+and pinned Executor outbox request, and requires `provider_key` and
 `handler_version` to equal that request's pinned execution identity,
-appends an `adapter_inbound_events` row with `adapter_id=conductor`, and invokes
+appends an `adapter_inbound_events` row with `adapter_id=executor`, and invokes
 the internal idempotent `function.record_result` or `agent.record_result` Kernel
 reducer. The reducer appends the matching terminal Function/Agent fact and evaluates the Task
 completion contract; it does not write World tables directly. Terminal fact and
@@ -908,15 +908,15 @@ of the already reduced callback ID remains idempotent, but any new callback ID
 arriving after the Work is satisfied or cancelled is rejected and cannot append
 Function, Agent, submission, or completion facts.
 
-### Conductor Compos connector reads
+### Executor Compos connector reads
 
 ```text
 GET /v1/connector/objects/{object_key}/schema
 GET /v1/connector/objects/{object_key}/records/{record_id}
-X-Conductor-Workspace-Id: <workspace_id>
+X-Compos-Workspace-Id: <workspace_id>
 ```
 
-These endpoints are the narrow service boundary for Conductor's built-in
+These endpoints are the narrow service boundary for Executor's built-in
 `provider=compos` connector. Workspace scope is mandatory; access restriction
 belongs to the deployment network boundary.
 Mutation and arbitrary operation endpoints are intentionally absent; Compos

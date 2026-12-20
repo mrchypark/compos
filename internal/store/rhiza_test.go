@@ -63,7 +63,7 @@ func TestEmbeddedRhizaEnforcesForeignKeys(t *testing.T) {
 }
 
 func TestCompactSQLRequestIDFitsRhizaLimit(t *testing.T) {
-	requestID := "conductor-inbound:" + strings.Repeat("x", 96)
+	requestID := "executor-inbound:" + strings.Repeat("x", 96)
 	got := compactSQLRequestID(requestID)
 	if len(got) != 64 || got != compactSQLRequestID(requestID) {
 		t.Fatalf("compacted request id=%q length=%d", got, len(got))

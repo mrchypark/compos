@@ -25,7 +25,7 @@ func main() {
 func runServer() (result error) {
 	bind := flag.String("bind", env("COMPOS_BIND", "127.0.0.1:3000"), "listen address")
 	database := flag.String("database", env("COMPOS_SQLITE_PATH", "compos.sqlite"), "SQLite database path")
-	conductor := flag.String("conductor", env("COMPOS_CONDUCTOR_URL", ""), "optional Conductor execution service URL")
+	executor := flag.String("executor", env("COMPOS_EXECUTOR_URL", ""), "optional external workflow executor service URL")
 	backup := flag.String("backup", "", "write an online backup and exit")
 	flag.Parse()
 	shutdown, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -89,8 +89,8 @@ func runServer() (result error) {
 	}()
 	handler := server.New(db)
 	defer func() { result = errors.Join(result, handler.Close()) }()
-	if *conductor != "" {
-		if err := handler.EnableConductor(*conductor, os.Getenv("COMPOS_CONDUCTOR_TOKEN")); err != nil {
+	if *executor != "" {
+		if err := handler.EnableExecutor(*executor, os.Getenv("COMPOS_EXECUTOR_TOKEN")); err != nil {
 			return err
 		}
 	}

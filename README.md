@@ -9,7 +9,7 @@ This feature branch uses this runtime split:
 - Go owns the API server, Kernel command runtime, embedded SQL runtime, and search syncer.
 - `github.com/mrchypark/rhiza` is the embedded canonical SQL/Graph/KV runtime;
   `github.com/ncruces/go-sqlite3` is the local/test storage driver.
-  Compos pins Rhiza v0.48.5, which provides SQL, Graph, KV,
+  Compos pins Rhiza v0.48.6, which provides SQL, Graph, KV,
   atomic statement batches, and bounded native graph traversal in that same
   embedded runtime. Local SQLite mode uses WAL, immediate write transactions, per-connection
   foreign keys, a busy timeout, RFC3339 timestamps, schema identity checks, and
@@ -19,7 +19,7 @@ Before upgrading existing Rhiza data, preserve a backup. Compos `-backup` is
 unsupported in Rhiza mode; backup planning must consider each node's local state
 and the shared object store. Consistent backup and restore procedures for each
 topology remain unverified pending confirmation from the Rhiza maintainers.
-For this Compos upgrade to Rhiza v0.48.5, use a fresh Local data directory or a new cluster with an
+For this Compos upgrade to Rhiza v0.48.6, use a fresh Local data directory or a new cluster with an
 unused archive prefix. Mixed-version peers, in-place rolling upgrades, and reuse
 of old WAL or archive state are unsupported. Keep existing clusters on their
 current format and binary version; perform a logical export and import into a new
@@ -35,7 +35,7 @@ optional managed Graph property indexes with indexed-recovery safeguards. See th
 [v0.28.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0),
 [v0.39.0 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.39.0),
 [v0.40.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.40.0),
-and the [v0.48.5 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.48.5).
+and the [v0.48.6 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.48.6).
 
 The legacy PocketBase-backed application implementation has been removed from
 this greenfield tree. Accounts and workspace-to-person identity mapping belong
@@ -78,8 +78,8 @@ The product's highest-level vocabulary and boundaries are defined by the
   a ready Local instance syncs on orderly close, not on every async ACK.
   Rhiza-mode Kernel
   commands and workspace provisioning commit as deterministic atomic batches.
-- `COMPOS_CONDUCTOR_URL` enables delivery of connector/native Function requests
-  from the durable outbox to Conductor. `COMPOS_CONDUCTOR_TOKEN` authenticates
+- `COMPOS_EXECUTOR_URL` enables delivery of connector/native Function requests
+  from the durable outbox to Executor. `COMPOS_EXECUTOR_TOKEN` authenticates
   outbound delivery. Incoming callback and connector requests are accepted by
   the authless server and must be network-restricted by the deployment gateway.
   The server stores callback evidence,
@@ -105,7 +105,7 @@ The product's highest-level vocabulary and boundaries are defined by the
   The operator-provided `RHIZA_CLUSTER_UID` selects managed mode automatically.
   Startup still requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
   The managed example requires three voters and leaves automatic recovery OFF.
-  [Embedded GuardOnly in v0.48.5](docs/rhiza-operator-integration.md#embedded-guardonly)
+  [Embedded GuardOnly in v0.48.6](docs/rhiza-operator-integration.md#embedded-guardonly)
   requires a fresh NoPVC installation. It cannot reconstruct the original
   command after Pod loss, and async recovery can lose acknowledged writes.
   These are distinct installations, not a scale-up or migration path.
@@ -127,7 +127,7 @@ The product's highest-level vocabulary and boundaries are defined by the
   Restarting the syncer rebuilds the active workspace from an object-only snapshot,
   clearing obsolete search documents before indexing current objects.
 - Fresh databases use 22 application tables and schema identity
-  `compos-go-sqlite-authless-v7`. Old identities are rejected; there is
+  `compos-go-sqlite-authless-v8`. Old identities are rejected; there is
   no automatic auth compatibility migration or live-data conversion.
   Search removes hits without a valid `object_id` in the server, so existing
   indexes work without a syncer restart or new filter settings. Responses report

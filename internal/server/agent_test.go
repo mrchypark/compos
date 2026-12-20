@@ -43,16 +43,16 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	if err := s.DB().QueryRow(`SELECT event_type,payload_json FROM outbox_events WHERE command_id='cmd_agent_route'`).Scan(&eventType, &outbox); err != nil || eventType != "agent.run" || !strings.Contains(outbox, `"agent_definition"`) {
 		t.Fatalf("agent outbox type=%q payload=%s err=%v", eventType, outbox, err)
 	}
-	callback := conductorCallback{CallbackID: "cb_agent", WorkspaceID: "wks_1", ExecutionRequestID: invocationID, ExecutionID: "exec_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":"Because."}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	callback := executorCallback{CallbackID: "cb_agent", WorkspaceID: "wks_1", ExecutionRequestID: invocationID, ExecutionID: "exec_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":"Because."}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	payload := canonical(callback)
-	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_agent','wks_1','conductor','cb_agent',?,?,'appended',?)`, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
+	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_agent','wks_1','executor','cb_agent',?,?,'appended',?)`, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
 		t.Fatal(err)
 	}
-	streamID, principalID, requestKind, err := handler.conductorInvocation(ctx, callback)
+	streamID, principalID, requestKind, err := handler.executorInvocation(ctx, callback)
 	if err != nil || streamID != workID || principalID != "dev" || requestKind != "agent.requested" {
 		t.Fatalf("invocation stream=%q principal=%q kind=%q err=%v", streamID, principalID, requestKind, err)
 	}
-	if status, err := handler.reduceConductorCallbackCore(ctx, callback, streamID, principalID, requestKind); err != nil || status != "reduced" {
+	if status, err := handler.reduceExecutorCallbackCore(ctx, callback, streamID, principalID, requestKind); err != nil || status != "reduced" {
 		t.Fatalf("reduce status=%q err=%v", status, err)
 	}
 
@@ -66,16 +66,16 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 			t.Fatalf("%s=%d want=%d err=%v", kind, got, want, err)
 		}
 	}
-	if status, err := handler.reduceConductorCallbackCore(ctx, callback, workID, "dev", "agent.requested"); err != nil || status != "reduced" {
+	if status, err := handler.reduceExecutorCallbackCore(ctx, callback, workID, "dev", "agent.requested"); err != nil || status != "reduced" {
 		t.Fatalf("same callback replay after completion status=%q err=%v", status, err)
 	}
 	postCompletion := callback
 	postCompletion.CallbackID = "cb_agent_after_completion"
 	postCompletionPayload := canonical(postCompletion)
-	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_agent_after_completion','wks_1','conductor','cb_agent_after_completion',?,?,'appended',?)`, sha([]byte(postCompletionPayload)), postCompletionPayload, postCompletion.OccurredAt); err != nil {
+	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_agent_after_completion','wks_1','executor','cb_agent_after_completion',?,?,'appended',?)`, sha([]byte(postCompletionPayload)), postCompletionPayload, postCompletion.OccurredAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := handler.reduceConductorCallbackCore(ctx, postCompletion, workID, "dev", "agent.requested"); err == nil || !strings.Contains(err.Error(), "already terminal") {
+	if _, err := handler.reduceExecutorCallbackCore(ctx, postCompletion, workID, "dev", "agent.requested"); err == nil || !strings.Contains(err.Error(), "already terminal") {
 		t.Fatalf("new callback after completed Work was accepted: %v", err)
 	}
 
@@ -87,12 +87,12 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, lateWorkID).Scan(&lateInvocationID); err != nil {
 		t.Fatal(err)
 	}
-	lateCallback := conductorCallback{CallbackID: "cb_late_agent", WorkspaceID: "wks_1", ExecutionRequestID: lateInvocationID, ExecutionID: "exec_late_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_late_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":"Too late."}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	lateCallback := executorCallback{CallbackID: "cb_late_agent", WorkspaceID: "wks_1", ExecutionRequestID: lateInvocationID, ExecutionID: "exec_late_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_late_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":"Too late."}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	latePayload := canonical(lateCallback)
-	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_late_agent','wks_1','conductor','cb_late_agent',?,?,'appended',?)`, sha([]byte(latePayload)), latePayload, lateCallback.OccurredAt); err != nil {
+	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_late_agent','wks_1','executor','cb_late_agent',?,?,'appended',?)`, sha([]byte(latePayload)), latePayload, lateCallback.OccurredAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := handler.reduceConductorCallbackCore(ctx, lateCallback, lateWorkID, "dev", "agent.requested"); err == nil || !strings.Contains(err.Error(), "already terminal") {
+	if _, err := handler.reduceExecutorCallbackCore(ctx, lateCallback, lateWorkID, "dev", "agent.requested"); err == nil || !strings.Contains(err.Error(), "already terminal") {
 		t.Fatalf("late Agent callback was accepted: %v", err)
 	}
 	var lateTerminal int
@@ -107,22 +107,22 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, invalidWorkID).Scan(&invalidInvocationID); err != nil {
 		t.Fatal(err)
 	}
-	invalidCallback := conductorCallback{CallbackID: "cb_invalid_agent_1", WorkspaceID: "wks_1", ExecutionRequestID: invalidInvocationID, ExecutionID: "exec_invalid_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_invalid_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":7}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	appendCallback := func(id string, callback conductorCallback) {
+	invalidCallback := executorCallback{CallbackID: "cb_invalid_agent_1", WorkspaceID: "wks_1", ExecutionRequestID: invalidInvocationID, ExecutionID: "exec_invalid_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_invalid_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":7}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	appendCallback := func(id string, callback executorCallback) {
 		t.Helper()
 		payload := canonical(callback)
-		if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES(?,'wks_1','conductor',?,?,?,'appended',?)`, id, callback.CallbackID, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
+		if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES(?,'wks_1','executor',?,?,?,'appended',?)`, id, callback.CallbackID, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
 			t.Fatal(err)
 		}
 	}
 	appendCallback("ain_invalid_agent_1", invalidCallback)
-	if status, err := handler.reduceConductorCallbackCore(ctx, invalidCallback, invalidWorkID, "dev", "agent.requested"); err != nil || status != "reduced" {
+	if status, err := handler.reduceExecutorCallbackCore(ctx, invalidCallback, invalidWorkID, "dev", "agent.requested"); err != nil || status != "reduced" {
 		t.Fatalf("invalid Agent result status=%q err=%v", status, err)
 	}
 	equivalent := invalidCallback
 	equivalent.CallbackID = "cb_invalid_agent_2"
 	appendCallback("ain_invalid_agent_2", equivalent)
-	if status, err := handler.reduceConductorCallbackCore(ctx, equivalent, invalidWorkID, "dev", "agent.requested"); err != nil || status != "reduced" {
+	if status, err := handler.reduceExecutorCallbackCore(ctx, equivalent, invalidWorkID, "dev", "agent.requested"); err != nil || status != "reduced" {
 		t.Fatalf("equivalent invalid Agent result status=%q err=%v", status, err)
 	}
 	var invalidTerminal, reducedCallbacks int

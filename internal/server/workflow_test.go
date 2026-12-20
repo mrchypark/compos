@@ -129,7 +129,7 @@ func TestParallelWorkflowFansOutAndJoinsMappedOutputs(t *testing.T) {
 		t.Fatalf("parallel fan-out requests=%v", invocations)
 	}
 	for specID, value := range map[string]string{left.Aggregate.ID: "L", right.Aggregate.ID: "R"} {
-		if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+value, "wks_1", "conductor", "cb_"+value, "sha256:"+strings.Repeat("0", 64), `{}`, "2026-01-01T00:00:00Z"); err != nil {
+		if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+value, "wks_1", "executor", "cb_"+value, "sha256:"+strings.Repeat("0", 64), `{}`, "2026-01-01T00:00:00Z"); err != nil {
 			t.Fatal(err)
 		}
 		raw, _ := json.Marshal(map[string]any{"invocation_id": invocations[specID], "callback_id": "cb_" + value, "adapter_inbound_event_id": "cb_" + value, "execution_id": "exec_" + value, "provider_key": "test.echo", "provider_run_ref": "exec_" + value, "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"value": value}})

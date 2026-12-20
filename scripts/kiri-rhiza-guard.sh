@@ -27,7 +27,7 @@ if [ "$needs_chaos_mesh" = true ]; then
   k --request-timeout=310s rollout status daemonset/chaos-daemon --timeout=300s
 fi
 version=$(awk '$1=="github.com/mrchypark/rhiza" {print $2}' "$tmp/src/go.mod")
-[ "$version" = v0.48.5 ]
+[ "$version" = v0.48.6 ]
 chart="$evidence/rhiza-operator"
 mkdir -p "$chart/templates" "$chart/crds"
 base="https://raw.githubusercontent.com/mrchypark/rhiza/$version/deploy/helm/rhiza-operator"
@@ -37,7 +37,7 @@ for file in Chart.yaml values.yaml README.md templates/rbac.yaml templates/deplo
 done
 (cd "$chart" && shasum -a 256 ./*.* templates/* crds/*) > "$evidence/chart.sha256"
 [ "$(yq -r .appVersion "$chart/Chart.yaml")" = "$version" ]
-operator=ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375
+operator=ghcr.io/mrchypark/rhiza-operator@sha256:b6c668557b0085e7ee37fc4f836a4bfa4a725eaaf5b84bc2f75c5854fea00f3b
 k create -f "$chart/crds"
 helm template "$ns" "$chart" -n "$ns" | sed "s|ghcr.io/mrchypark/rhiza-operator:$version|$operator|g" > "$evidence/operator.yaml"
 grep -F "$operator" "$evidence/operator.yaml"
