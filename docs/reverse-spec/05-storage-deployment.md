@@ -14,9 +14,9 @@ Rhiza 설정이 없으면 SQLite를 사용한다. direct 모드는 `RHIZA_APP_MO
 | `ha/rhiza` | Rhiza data directory, member 2 이상 |
 | `experimental-unsafe/managed-rhiza` | operator 식별자와 관리형·실험용 설정을 모두 명시한 경우 |
 
-제거된 것은 **Compos 자체 operator**다. [단일 Pod 예시](../../deploy/rhiza-direct/compos.example.yaml)는 operator 없이 StatefulSet으로 배포한다. 반면 [관리형 3 Pod 예시](../../deploy/rhiza-managed/compos.example.yaml)는 별도로 설치한 **Rhiza operator**가 `RhizaCluster`를 관리한다. v0.48.6 CRD의 최소 복제본 수는 3이다. 관리형 예시는 격리 실험 전용이며 자동 복구는 꺼져 있다. [Embedded GuardOnly](../rhiza-operator-integration.md#embedded-guardonly)는 별도 구성이 필요하며, 비동기 복구 시 이미 성공을 응답한 쓰기도 유실될 수 있다.
+제거된 것은 **Compos 자체 operator**다. [단일 Pod 예시](../../deploy/rhiza-direct/compos.example.yaml)는 operator 없이 StatefulSet으로 배포한다. 반면 [관리형 3 Pod 예시](../../deploy/rhiza-managed/compos.example.yaml)는 별도로 설치한 **Rhiza operator**가 `RhizaCluster`를 관리한다. v0.48.7 CRD의 최소 복제본 수는 3이다. 관리형 예시는 격리 실험 전용이며 자동 복구는 꺼져 있다. [Embedded GuardOnly](../rhiza-operator-integration.md#embedded-guardonly)는 별도 구성이 필요하며, 비동기 복구 시 이미 성공을 응답한 쓰기도 유실될 수 있다.
 
-Rhiza v0.39.0의 고정 비투표 learner는 로컬 읽기와 quorum read barrier를 제공하지만 voter를 늘리지 않으며 선택적 Graph 복제가 아니다. v0.40.0의 압축과 inline archive tail은 신규 클러스터 한정 opt-in이고 v0.48.6에서도 유지된다. 기존 클러스터는 현재 포맷을 보존해야 하며 이전 reader는 새 포맷을 열 수 없다. inline tail은 Local·관리형·learner·reconfiguration·seal/fork·자동 archive GC에서 지원하지 않으므로 Compos에서는 비활성 유지한다. v0.41.0의 managed Graph property index는 선택 사항이며 indexed-recovery 보호 조건이 적용된다. 이 저장소의 관리형 예시는 SQL/KV profile 9를 사용한다.
+Rhiza v0.39.0의 고정 비투표 learner는 로컬 읽기와 quorum read barrier를 제공하지만 voter를 늘리지 않으며 선택적 Graph 복제가 아니다. v0.40.0의 압축과 inline archive tail은 신규 클러스터 한정 opt-in이고 v0.48.7에서도 유지된다. 기존 클러스터는 현재 포맷을 보존해야 하며 이전 reader는 새 포맷을 열 수 없다. inline tail은 Local·관리형·learner·reconfiguration·seal/fork·자동 archive GC에서 지원하지 않으므로 Compos에서는 비활성 유지한다. v0.41.0의 managed Graph property index는 선택 사항이며 indexed-recovery 보호 조건이 적용된다. 이 저장소의 관리형 예시는 SQL/KV profile 9를 사용한다.
 
 ## Canonical schema
 

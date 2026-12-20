@@ -66,7 +66,7 @@ guard_read() {
   cat "$tmp/observed"
 }
 if [ "$recovery_mode" = OFF ]; then
-  echo 'manual OFF cutover via recover-source-uid was removed in Rhiza v0.48.6; use automaticRecovery=A/B' >&2
+  echo 'manual OFF cutover via recover-source-uid was removed in Rhiza v0.48.7; use automaticRecovery=A/B' >&2
   exit 2
 else
   . "$root/scripts/kiri-rhiza-auto.sh"
