@@ -85,34 +85,3 @@ head -1 "$evidence/command-partial" | jq -e '.status == "unknown"' >/dev/null
 curl -fsS --max-time 30 "http://127.0.0.1:$p3/api/v1/workspaces/$winner/command-ledger?limit=100" > "$evidence/command-ledger.json"
 jq -e '[.data[] | select(.idempotency_key == "kiri-command-key")] | length == 1' "$evidence/command-ledger.json" >/dev/null
 echo 'Concurrent same key and read-only conflicting intent observed; response files retained.'
-
-fault() {
-  name=$1 pods=$2 fault_mode=$3
-  cat <<EOF | k create -f -
-apiVersion: chaos-mesh.org/v1alpha1
-kind: PodChaos
-metadata: {name: $name}
-spec:
-  action: pod-failure
-  mode: $fault_mode
-  duration: 120s
-  selector:
-    namespaces: [$ns]
-    pods:
-      $ns: [$pods]
-EOF
-  n=0
-  while [ "$n" -lt 30 ]; do
-    k get podchaos "$name" -o json > "$evidence/$name.json"
-    if jq -e 'any(.status.conditions[]?; .type == "AllInjected" and .status == "True")' "$evidence/$name.json" >/dev/null; then
-      paused=true
-      for target in $(printf '%s' "$pods" | tr ',' ' '); do
-        k get pod "$target" -o json > "$evidence/$name-$target.json"
-        if ! jq -e 'any(.status.containerStatuses[]?; .ready == false and (.image | contains("pause")))' "$evidence/$name-$target.json" >/dev/null; then paused=false; fi
-      done
-      if [ "$paused" = true ]; then return; fi
-    fi
-    n=$((n+1)); sleep 1
-  done
-  echo "fault $name not injected" >&2; exit 1
-}
