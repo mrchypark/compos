@@ -14,7 +14,7 @@ k get pods -o json |
 jq -e --arg op "$operator" --arg w "$writer" '
  all(.items[]; any(.spec.initContainers[]; .image==$op) and
  (.spec.containers|length==1) and .spec.containers[0].image==$w and
- any(.spec.containers[0].env[]; .name=="RHIZA_GENERATION_GUARD" and .value=="async-guard-v1"))' "$evidence/pods-before.json" >/dev/null
+ any(.spec.containers[0].env[]; .name=="RHIZA_GENERATION_GUARD" and .value=="async-v1"))' "$evidence/pods-before.json" >/dev/null
 NS="$ns" SOURCE_UID="$cluster_uid" yq '
  .metadata.namespace=strenv(NS) |
  .spec.selector."rhiza.mrchypark.dev/cluster-uid"=strenv(SOURCE_UID)
@@ -52,7 +52,7 @@ guard_read rhizaclusters > "$evidence/generations.json"
 jq -e --arg uid "$cluster_uid" --arg target "$target_uid" --arg svc "$service_uid" --arg mode "$recovery_mode" '
  .items[] | select(.metadata.uid==$uid and .spec.automaticRecovery==$mode) | .status.authority.transition |
  select((.manual==false or (has("manual")|not))
-        and .guardVersion=="async-guard-v1" and .durability=="async" and
+        and .guardVersion=="async-v1" and .durability=="async" and
         .acceptedUnpublishedTailLoss==true and .targetClusterUID==$target and .serviceUID==$svc)
 ' "$evidence/generations.json" > "$evidence/transition.json"
 jq -e --arg uid "$target_uid" '.items[] | select(.metadata.uid==$uid and .spec.automaticRecovery=="OFF") |
