@@ -2,7 +2,7 @@
 # Check the official SDK and CRD contract offline; Kiri verifies live admission.
 set -eu
 cd "$(dirname "$0")/.."
-test "$(go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)" = v0.48.7
+test "$(go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)" = v0.49.1
 crd="$(go list -m -f '{{.Dir}}' github.com/mrchypark/rhiza)/deploy/operator/cluster-crd.yaml"
 managed=deploy/rhiza-managed/compos.example.yaml
 direct=deploy/rhiza-direct/compos.example.yaml
@@ -21,7 +21,7 @@ jq -e --argjson svc "$service" --slurpfile profiles deploy/rhiza-managed/runtime
   .metadata.name == "compos" and .spec.logicalID == "compos" and
   .spec.genesisIntent == "Create" and .spec.deletionPolicy == "Orphan" and
   (.spec | has("persistentVolume") | not) and ($cs | length) == 1 and
-  $p.InitImage == "ghcr.io/mrchypark/rhiza-operator@sha256:de6a25bfe9bb4778d0dfbf67ba2d319dab3fa681564386d5b10b90edd150a06a" and
+  $p.InitImage == "ghcr.io/mrchypark/rhiza-operator@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f" and
   ($p | has("GuardOnly") | not) and ($p | has("EmbeddedRuntime") | not) and
   $p.Policy.allowDataLoss == true and
   $p.WriterImage == $app.image and

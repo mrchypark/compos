@@ -22,7 +22,7 @@ if [ "$needs_chaos_mesh" = true ]; then
   k --request-timeout=310s rollout status daemonset/chaos-daemon --timeout=300s
 fi
 version=$(awk '$1=="github.com/mrchypark/rhiza" {print $2}' "$tmp/src/go.mod")
-[ "$version" = v0.48.7 ]
+[ "$version" = v0.49.1 ]
 chart="$evidence/rhiza-operator"
 mkdir -p "$chart/templates" "$chart/crds"
 base="https://raw.githubusercontent.com/mrchypark/rhiza/$version/deploy/helm/rhiza-operator"
@@ -32,12 +32,12 @@ for file in Chart.yaml values.yaml README.md templates/rbac.yaml templates/deplo
 done
 (cd "$chart" && shasum -a 256 ./*.* templates/* crds/*) > "$evidence/chart.sha256"
 [ "$(yq -r .appVersion "$chart/Chart.yaml")" = "$version" ]
-operator=ghcr.io/mrchypark/rhiza-operator@sha256:de6a25bfe9bb4778d0dfbf67ba2d319dab3fa681564386d5b10b90edd150a06a
+operator=ghcr.io/mrchypark/rhiza-operator@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f
 k create -f "$chart/crds"
 helm template "$ns" "$chart" -n "$ns" | sed "s|ghcr.io/mrchypark/rhiza-operator:$version|$operator|g" > "$evidence/operator.yaml"
 grep -F "$operator" "$evidence/operator.yaml"
 k create -f "$evidence/operator.yaml"
-curl -fsSL "$base/../../operator/guard-only-rbac.yaml" -o "$tmp/rbac"
+curl -fsSL "$base/../../operator/guarded-recovery-rbac.yaml" -o "$tmp/rbac"
 sed "s/namespace: rhiza$/namespace: $ns/; s/\[rhiza-sql\]/[compos-http]/" "$tmp/rbac" | yq 'del(.rules[]? | select(.resources[0] == "secrets"))' - | k create -f -
 k rollout status deployment/rhiza-operator --timeout=300s
 cat <<'EOF' | k create -f -

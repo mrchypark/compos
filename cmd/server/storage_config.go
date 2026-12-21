@@ -36,7 +36,7 @@ func storageConfig(sqlite bool) (*rhiza.Config, bool, error) {
 			native = true
 			if key == operator.GenerationGuardEnv {
 				version := os.Getenv(key)
-				if mode != "managed" || (version != operator.AsyncGuardVersion && version != operator.GuardOnlyVersion) {
+				if mode != "managed" || (version != operator.AsyncVersion && version != operator.BeforeAckVersion) {
 					return nil, false, errors.New("expected a managed Rhiza generation guard version")
 				}
 				continue
