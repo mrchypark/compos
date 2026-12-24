@@ -20,7 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-go build -o "$work/server" ./cmd/server
+go build -tags=s3,gcs,azure -o "$work/server" ./cmd/server
 mkdir "$work/archive"
 start() {
   test ! -e "$work/node"

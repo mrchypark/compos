@@ -86,7 +86,7 @@ mkdir "$tmp/src"
 cp -R "$root/cmd" "$root/internal" "$root/go.mod" "$root/go.sum" "$tmp/src/"
 (cd "$tmp/src" && find cmd internal -type f ! -name "*_test.go" -print | LC_ALL=C sort | xargs shasum -a 256; shasum -a 256 go.mod go.sum) > "$evidence/source-files.sha256"
 cmp -s "$tmp/source-before.sha256" "$evidence/source-files.sha256" || { echo 'source changed during snapshot; refusing mixed build' >&2; exit 1; }
-(cd "$tmp/src" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$tmp/compos" ./cmd/server)
+(cd "$tmp/src" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags=s3,gcs,azure -trimpath -ldflags="-s -w" -o "$tmp/compos" ./cmd/server)
 (cd "$root" && find cmd internal -type f ! -name "*_test.go" -print | LC_ALL=C sort | xargs shasum -a 256; shasum -a 256 go.mod go.sum) > "$evidence/source-after-build.sha256"
 cmp -s "$evidence/source-files.sha256" "$evidence/source-after-build.sha256" || { echo 'source changed during build; refusing stale build' >&2; exit 1; }
 cat > "$tmp/Dockerfile" <<'EOF'
