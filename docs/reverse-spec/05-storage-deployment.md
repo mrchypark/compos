@@ -71,7 +71,14 @@ direct HA는 `RHIZA_CLUSTER_MEMBERS`로 멤버 목록을 지정하고 공유 객
 
 ## Docker와 CI
 
-Dockerfile은 `server` 단일 build target을 제공한다. Go 1.27.5 빌더(`CGO_ENABLED=0 -trimpath -ldflags="-s -w"`)와 `gcr.io/distroless/static-debian12:nonroot` runtime을 사용한다. [Dockerfile](../../Dockerfile#L1)
+Dockerfile은 `server` 단일 build target을 제공한다. Go 1.27.5 빌더(`CGO_ENABLED=0 -trimpath -ldflags="-s -w"`, `cmd/server/default.pgo` 자동 PGO 적용)와 `gcr.io/distroless/static-debian12:nonroot` runtime을 사용한다. [Dockerfile](../../Dockerfile#L1)
+
+### 컨테이너 런타임 튜닝 권장
+
+- **PGO**: `cmd/server/default.pgo`가 포함되어 있어 `go build ./cmd/server`는 별도 플래그 없이 `-pgo=auto`로 빌드된다. 갱신은 `go test -run=^$ -bench=BenchmarkServerWorkload -pgo=off -benchtime=5s -cpuprofile=cmd/server/default.pgo ./cmd/server`로 수행한다.
+- **`GOMAXPROCS`**: Go 1.27은 Linux cgroup CPU limit을 자동 인식하므로 일반 배포에서는 별도 설정이 필요 없다. 지연 제한이나 고정 코어 격리가 필요할 때만 명시한다.
+- **`GOMEMLIMIT`**: 배포별 메모리 limit이 다르므로 이미지에 고정하지 않는다. 운영 환경에서 컨테이너 메모리 limit의 약 `80~90%`(예: `1GiB` limit → `GOMEMLIMIT=850MiB`)로 설정해 OOM kill을 줄인다.
+- **`GOGC`**: 기본값 `100`으로 시작한다. `GOMEMLIMIT`을 함께 지정한 상태에서 메모리 여유가 충분하고 GC CPU 비중을 줄이고 싶을 때만 상향(예: `GOGC=200` 또는 `off`)을 검토한다.
 
 `test compos`는 shell syntax·ShellCheck, Go test·vet, Rhiza 3-node script를 수행한다. server 이미지 검증과 선택적 게시는 별도 workflow가 담당한다. [test workflow](../../.github/workflows/test.yaml#L1), [server image workflow](../../.github/workflows/server-ghcr.yaml#L1)
 
