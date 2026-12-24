@@ -9,7 +9,7 @@ This feature branch uses this runtime split:
 - Go owns the API server, Kernel command runtime, embedded SQL runtime, and search syncer.
 - `github.com/mrchypark/rhiza` is the embedded canonical SQL/Graph/KV runtime;
   `github.com/ncruces/go-sqlite3` is the local/test storage driver.
-  Compos pins Rhiza v0.49.1, which provides SQL, Graph, KV,
+  Compos pins Rhiza v0.51.1, which provides SQL, Graph, KV,
   atomic statement batches, and bounded native graph traversal in that same
   embedded runtime. Local SQLite mode uses WAL, immediate write transactions, per-connection
   foreign keys, a busy timeout, RFC3339 timestamps, schema identity checks, and
@@ -19,7 +19,7 @@ Before upgrading existing Rhiza data, preserve a backup. Compos `-backup` is
 unsupported in Rhiza mode; backup planning must consider each node's local state
 and the shared object store. Consistent backup and restore procedures for each
 topology remain unverified pending confirmation from the Rhiza maintainers.
-For this Compos upgrade to Rhiza v0.49.1, use a fresh Local data directory or a new cluster with an
+For this Compos upgrade to Rhiza v0.51.1, use a fresh Local data directory or a new cluster with an
 unused archive prefix. Mixed-version peers, in-place rolling upgrades, and reuse
 of old WAL or archive state are unsupported. Keep existing clusters on their
 current format and binary version; perform a logical export and import into a new
@@ -35,7 +35,7 @@ optional managed Graph property indexes with indexed-recovery safeguards. See th
 [v0.28.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0),
 [v0.39.0 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.39.0),
 [v0.40.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.40.0),
-and the [v0.49.1 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.49.1).
+and the [v0.51.1 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.51.1).
 
 The legacy PocketBase-backed application implementation has been removed from
 this greenfield tree. Accounts and workspace-to-person identity mapping belong
@@ -105,7 +105,7 @@ The product's highest-level vocabulary and boundaries are defined by the
   The operator-provided `RHIZA_CLUSTER_UID` selects managed mode automatically.
   Startup still requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
   The managed example requires three voters and leaves automatic recovery OFF.
-  [Embedded GuardOnly in v0.49.1](docs/rhiza-operator-integration.md#embedded-guardonly)
+  [Embedded GuardOnly in v0.51.1](docs/rhiza-operator-integration.md#embedded-guardonly)
   requires a fresh NoPVC installation. It cannot reconstruct the original
   command after Pod loss, and async recovery can lose acknowledged writes.
   These are distinct installations, not a scale-up or migration path.

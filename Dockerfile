@@ -11,7 +11,7 @@ COPY internal ./internal
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/compos-server ./cmd/server \
+    CGO_ENABLED=0 go build -tags=s3,gcs,azure -trimpath -ldflags="-s -w" -o /out/compos-server ./cmd/server \
     && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot AS server

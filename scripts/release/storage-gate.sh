@@ -13,7 +13,7 @@ names='TestDirectRhizaAppAsyncRestore TestReleaseSingleNodeArchiveRecovery TestR
 tests=$(printf '%s' "$names" | tr ' ' '|')
 mkdir -p "$results"
 status=0
-go test -json -count=1 -timeout=15m ./internal/store \
+go test -tags=s3,gcs,azure -json -count=1 -timeout=15m ./internal/store \
   -run "^($tests)$" \
   > "$results/storage.jsonl" 2> "$results/storage-stderr.log" || status=$?
 cat "$results/storage-stderr.log" >&2
