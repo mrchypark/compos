@@ -7,16 +7,28 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
 )
 
+func testDBExec(s *store.Store, query string, args ...any) (any, error) {
+	return nil, s.Exec(context.Background(), "test-"+uuid.NewString(), query, args...)
+}
+
+func testDBQueryRow(s *store.Store, query string, args ...any) store.Row {
+	return s.ReadRow(context.Background(), store.ReadLinearizable, query, args...)
+}
+
+func testDBQuery(s *store.Store, query string, args ...any) (store.Rows, error) {
+	return s.ReadRows(context.Background(), store.ReadLinearizable, query, args...)
+}
+
 func TestHTTPWorkspaceRegistryAndCommandCompatibility(t *testing.T) {
-	s, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +66,7 @@ func TestHTTPWorkspaceRegistryAndCommandCompatibility(t *testing.T) {
 		t.Fatalf("idempotent adapter response changed: first=%s second=%s", firstAdapter.Body.String(), secondAdapter.Body.String())
 	}
 	var types, revisions, definitions, objects, relations, slots, indexes, requests int
-	err = s.DB().QueryRow(`SELECT (SELECT COUNT(*) FROM object_types WHERE workspace_id=?), (SELECT COUNT(*) FROM object_type_schema_revisions WHERE workspace_id=?), (SELECT COUNT(*) FROM relation_definitions WHERE workspace_id=?), (SELECT COUNT(*) FROM object_instances WHERE workspace_id=?), (SELECT COUNT(*) FROM object_relations WHERE workspace_id=?), (SELECT COUNT(*) FROM relation_cardinality_slots WHERE workspace_id=?), (SELECT COUNT(*) FROM object_field_index WHERE workspace_id=?), (SELECT COUNT(*) FROM workspace_creation_requests WHERE workspace_id=?)`, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID).Scan(&types, &revisions, &definitions, &objects, &relations, &slots, &indexes, &requests)
+	err = testDBQueryRow(s, `SELECT (SELECT COUNT(*) FROM object_types WHERE workspace_id=?), (SELECT COUNT(*) FROM object_type_schema_revisions WHERE workspace_id=?), (SELECT COUNT(*) FROM relation_definitions WHERE workspace_id=?), (SELECT COUNT(*) FROM object_instances WHERE workspace_id=?), (SELECT COUNT(*) FROM object_relations WHERE workspace_id=?), (SELECT COUNT(*) FROM relation_cardinality_slots WHERE workspace_id=?), (SELECT COUNT(*) FROM object_field_index WHERE workspace_id=?), (SELECT COUNT(*) FROM workspace_creation_requests WHERE workspace_id=?)`, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID, workspaceID).Scan(&types, &revisions, &definitions, &objects, &relations, &slots, &indexes, &requests)
 	if err != nil || types != 0 || revisions != 0 || definitions != 0 || objects != 0 || relations != 0 || slots != 0 || indexes != 0 || requests != 1 {
 		t.Fatalf("workspace contents=%d,%d,%d,%d,%d,%d,%d,%d err=%v", types, revisions, definitions, objects, relations, slots, indexes, requests, err)
 	}
@@ -79,7 +91,7 @@ func TestHTTPWorkspaceRegistryAndCommandCompatibility(t *testing.T) {
 		t.Fatal(response.Body.String())
 	}
 	var typeID string
-	if err := s.DB().QueryRow(`SELECT id FROM object_types WHERE workspace_id=? AND key='orders'`, workspaceID).Scan(&typeID); err != nil {
+	if err := testDBQueryRow(s, `SELECT id FROM object_types WHERE workspace_id=? AND key='orders'`, workspaceID).Scan(&typeID); err != nil {
 		t.Fatal(err)
 	}
 	collection := "/api/v1/workspaces/" + workspaceID + "/object-types/" + typeID + "/objects"
@@ -88,7 +100,7 @@ func TestHTTPWorkspaceRegistryAndCommandCompatibility(t *testing.T) {
 		t.Fatalf("create object: %d %s", createdObject.Code, createdObject.Body.String())
 	}
 	var objectID string
-	if err := s.DB().QueryRow(`SELECT id FROM object_instances WHERE workspace_id=? AND object_type_id=?`, workspaceID, typeID).Scan(&objectID); err != nil {
+	if err := testDBQueryRow(s, `SELECT id FROM object_instances WHERE workspace_id=? AND object_type_id=?`, workspaceID, typeID).Scan(&objectID); err != nil {
 		t.Fatal(err)
 	}
 	read := request(t, handler, http.MethodGet, "/api/v1/workspaces/"+workspaceID+"/objects/"+objectID, nil)
@@ -218,19 +230,19 @@ func TestRhizaWorkspaceCreationIsAtomicIdempotentAndConcurrent(t *testing.T) {
 }
 
 func TestWorkspaceCreationRollsBackOnRequestFailure(t *testing.T) {
-	s, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.DB().Exec(`CREATE TRIGGER fail_workspace_request BEFORE INSERT ON workspace_creation_requests BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
+	if _, err := testDBExec(s, `CREATE TRIGGER fail_workspace_request BEFORE INSERT ON workspace_creation_requests BEGIN SELECT RAISE(ABORT, 'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	handler := newTestServer(s)
 	defer handler.Close()
 	response := request(t, handler, http.MethodPost, "/api/v1/workspaces", map[string]any{"name": "Rollback", "key": "rollback", "idempotency_key": "rollback"})
 	var count int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM workspaces WHERE key='rollback'`).Scan(&count); err != nil || response.Code != http.StatusInternalServerError || count != 0 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM workspaces WHERE key='rollback'`).Scan(&count); err != nil || response.Code != http.StatusInternalServerError || count != 0 {
 		t.Fatalf("rollback status=%d workspaces=%d err=%v", response.Code, count, err)
 	}
 }
@@ -265,7 +277,7 @@ func request(t *testing.T, h http.Handler, method, path string, body any) *httpt
 
 func TestExternalKnowledgeBoundary(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "legacy.sqlite")})
+	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

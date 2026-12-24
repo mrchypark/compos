@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/store"
@@ -42,12 +41,12 @@ func TestCredentialPinRejectsLossyJSONRevision(t *testing.T) {
 				db = openRhizaKernelStore(t, ctx, "credential-pin-raw")
 			} else {
 				var err error
-				db, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+				db, err = store.OpenLocalRhiza(ctx, t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
 				now := "2026-01-01T00:00:00Z"
-				if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+				if _, err := testDBExec(db, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 					t.Fatal(err)
 				}
 
@@ -121,12 +120,12 @@ func TestCredentialPinSnapshotsFunctionAcrossStores(t *testing.T) {
 				db = openRhizaKernelStore(t, ctx, "credential-pin-function")
 			} else {
 				var err error
-				db, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+				db, err = store.OpenLocalRhiza(ctx, t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
 				now := "2026-01-01T00:00:00Z"
-				if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+				if _, err := testDBExec(db, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 					t.Fatal(err)
 				}
 
@@ -172,12 +171,12 @@ func TestCredentialPinSnapshotsAgentAcrossStores(t *testing.T) {
 				db = openRhizaKernelStore(t, ctx, "credential-pin-agent")
 			} else {
 				var err error
-				db, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+				db, err = store.OpenLocalRhiza(ctx, t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
 				now := "2026-01-01T00:00:00Z"
-				if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+				if _, err := testDBExec(db, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 					t.Fatal(err)
 				}
 

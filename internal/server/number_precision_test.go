@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -18,7 +17,7 @@ func TestObjectNumbersPreservedAcrossWritePaths(t *testing.T) {
 			var s *store.Store
 			var err error
 			if mode == "sqlite" {
-				s, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
+				s, err = store.OpenLocalRhiza(ctx, t.TempDir())
 			} else {
 				s, err = store.OpenRhiza(ctx, rhiza.Config{ClusterID: "precision-write", NodeID: "n1", DataDir: t.TempDir()})
 			}

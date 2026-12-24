@@ -44,25 +44,34 @@ func (s *Server) enableWorkflowScheduler() {
 	go s.runWorkflowScheduler(ctx)
 }
 
+func isStoreClosedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrConnDone) ||
+		strings.Contains(err.Error(), "database is closed") ||
+		strings.Contains(err.Error(), "connection is already closed")
+}
+
 func (s *Server) runWorkflowScheduler(ctx context.Context) {
 	defer close(s.workflowDone)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		if err := s.advanceWorkDeadlines(ctx); err != nil {
-			if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "database is closed") {
+			if isStoreClosedError(err) {
 				return
 			}
 			log.Printf("Work deadline scheduler: %v", err)
 		}
 		if err := s.advanceReactiveRules(ctx); err != nil {
-			if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "database is closed") {
+			if isStoreClosedError(err) {
 				return
 			}
 			log.Printf("reactive rule scheduler: %v", err)
 		}
 		if err := s.advanceWorkflows(ctx); err != nil {
-			if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "database is closed") {
+			if isStoreClosedError(err) {
 				return
 			}
 			log.Printf("workflow scheduler: %v", err)

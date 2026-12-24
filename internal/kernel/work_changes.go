@@ -2,12 +2,10 @@ package kernel
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
@@ -24,11 +22,6 @@ type workChange struct {
 	Preconditions []Precondition
 	Payload       map[string]any
 }
-
-type sqlWorkChangeRow struct{ row *sql.Row }
-
-func (r sqlWorkChangeRow) Scan(dest ...any) error   { return r.row.Scan(dest...) }
-func (sqlWorkChangeRow) Version() store.ReadVersion { return store.ReadVersion{} }
 
 func parseWorkChanges(raw any) ([]workChange, error) {
 	if raw == nil {
@@ -106,116 +99,6 @@ func childWorkChangeCommand(parent Command, index int, change workChange) (Comma
 	}, nil
 }
 
-func (e *Executor) submitWorkChanges(ctx context.Context, tx store.Tx, principal string, actor Actor, parent Command, payloadHash string, payload map[string]any, now time.Time) (Receipt, error) {
-	changes, err := parseWorkChanges(payload["changes"])
-	if err != nil {
-		return Receipt{}, err
-	}
-	if len(changes) == 0 {
-		return Receipt{}, reject("schema_mismatch", "payload.changes must not be empty when provided")
-	}
-	references, err := planWorkReferences(parent, changes)
-	if err != nil {
-		return Receipt{}, err
-	}
-	changes = references.changes
-	taskID, contextValue, err := workTask(ctx, tx, parent.WorkspaceID, *parent.Target.AggregateID)
-	if err != nil {
-		return Receipt{}, err
-	}
-	task, err := loadSpec(ctx, tx, parent.WorkspaceID, taskID, "task")
-	if err != nil {
-		return Receipt{}, err
-	}
-	stepID, _ := payload["workflow_step_id"].(string)
-	routeID, _ := payload["workflow_route_id"].(string)
-	if err := enforceWorkflowChangeBindings(ctx, tx, parent.WorkspaceID, *parent.Target.AggregateID, task, stepID, routeID, changes); err != nil {
-		return Receipt{}, err
-	}
-	read := func(query string, args ...any) store.Row {
-		return sqlWorkChangeRow{row: tx.QueryRowContext(ctx, query, args...)}
-	}
-	children := make([]Command, 0, len(changes))
-	childChanges := make([]workChange, 0, len(changes))
-	mutated := map[string]struct{}{}
-	for i, change := range changes {
-		if change.Target.AggregateID != nil {
-			key := change.Target.AggregateType + ":" + *change.Target.AggregateID
-			if _, duplicate := mutated[key]; duplicate {
-				return Receipt{}, reject("validation_failed", "payload.changes cannot mutate the same existing aggregate twice")
-			}
-			mutated[key] = struct{}{}
-		}
-		if _, err := validateWorkChange(ctx, read, parent.WorkspaceID, *parent.Target.AggregateID, task, contextValue, change, references.objectsByID()); err != nil {
-			return Receipt{}, workChangeError(err, change.Index, change, "")
-		}
-		child, err := childWorkChangeCommand(parent, i, change)
-		if err != nil {
-			return Receipt{}, err
-		}
-		if err := ValidateCommand(child); err != nil {
-			return Receipt{}, workChangeError(err, change.Index, change, "")
-		}
-		if err := checkPreconditions(ctx, tx, child, references.objectsByID()); err != nil {
-			return Receipt{}, workChangeError(err, change.Index, change, "")
-		}
-		children = append(children, child)
-		childChanges = append(childChanges, change)
-	}
-	childEffects := make([]effect, 0, len(children))
-	for i, child := range children {
-		eff, err := e.apply(ctx, tx, principal, child, now)
-		if err != nil {
-			return Receipt{}, workChangeError(err, childChanges[i].Index, childChanges[i], "")
-		}
-		childEffects = append(childEffects, eff)
-	}
-	submissionPayload := make(map[string]any, len(payload)-1)
-	for key, value := range payload {
-		if key != "changes" {
-			submissionPayload[key] = value
-		}
-	}
-	resolvedSubmission, err := resolveWorkSubmissionRefs(submissionPayload, references.objects)
-	if err != nil {
-		return Receipt{}, err
-	}
-	submissionPayload, _ = resolvedSubmission.(map[string]any)
-	submissionCommand := parent
-	submissionCommand.Payload, err = json.Marshal(submissionPayload)
-	if err != nil {
-		return Receipt{}, err
-	}
-	submission, err := e.apply(ctx, tx, principal, submissionCommand, now)
-	if err != nil {
-		return Receipt{}, err
-	}
-	sequence, err := nextProjectionSequence(ctx, tx, parent.WorkspaceID)
-	if err != nil {
-		return Receipt{}, err
-	}
-	finalSequence := sequence + int64(len(childEffects))
-	version := submission.aggregate.Version
-	receipt := Receipt{CommandID: parent.CommandID, Outcome: "applied", Aggregate: &submission.aggregate, AggregateVersion: &version, WorkspaceID: &parent.WorkspaceID, ProjectionSequence: &finalSequence}
-	if receipt.ClientRefs, err = workChangeResults(ctx, tx, parent.WorkspaceID, references.objects); err != nil {
-		return Receipt{}, err
-	}
-	if err := recordLedger(ctx, tx, principal, actor, parent, payloadHash, now, receipt); err != nil {
-		return Receipt{}, err
-	}
-	for i, eff := range childEffects {
-		if err := recordEffect(ctx, tx, parent.WorkspaceID, parent.CommandID, now, sequence+int64(i), eff); err != nil {
-			return Receipt{}, err
-		}
-	}
-	if err := recordEffect(ctx, tx, parent.WorkspaceID, parent.CommandID, now, finalSequence, submission); err != nil {
-		return Receipt{}, err
-	}
-	if err := appendJournal(ctx, tx, principal, parent, submission.journal, timestamp(now)); err != nil {
-		return Receipt{}, err
-	}
-	return receipt, nil
-}
 
 func (e *Executor) submitWorkChangesRhiza(ctx context.Context, principal string, actor Actor, parent Command, payload map[string]any, statements []rhiza.SQLStatement) (Receipt, error) {
 	changes, err := parseWorkChanges(payload["changes"])
@@ -370,83 +253,6 @@ func (e *Executor) submitWorkChangesRhiza(ctx context.Context, principal string,
 	return committer.submitWorkRhiza(ctx, principal, actor, parent, submissionPayload, statements)
 }
 
-func workChangeResults(ctx context.Context, tx store.Tx, workspace string, objects map[string]*workPendingObject) (map[string]WorkChangeResult, error) {
-	if len(objects) == 0 {
-		return nil, nil
-	}
-	results := make(map[string]WorkChangeResult, len(objects))
-	for ref, object := range objects {
-		result := WorkChangeResult{ID: object.ID, Version: 1}
-		rows, err := tx.QueryContext(ctx, `SELECT field_name,generated_value FROM generated_field_values WHERE workspace_id=? AND object_instance_id=? ORDER BY field_name`, workspace, object.ID)
-		if err != nil {
-			return nil, err
-		}
-		generated := map[string]any{}
-		for rows.Next() {
-			var field, value string
-			if err := rows.Scan(&field, &value); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			generated[field] = value
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-		if len(generated) > 0 {
-			result.GeneratedValues = generated
-		}
-		results[ref] = result
-	}
-	return results, nil
-}
-
-func splitRhizaWorkChangePlan(statements []rhiza.SQLStatement) (guards, mutations []rhiza.SQLStatement, err error) {
-	for _, statement := range statements {
-		if len(statement.OutputRefs) != 0 {
-			return nil, nil, reject("validation_failed", "Work change planner cannot reorder statement output references")
-		}
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(statement.SQL)), "SELECT") {
-			guards = append(guards, statement)
-		} else {
-			mutations = append(mutations, statement)
-		}
-	}
-	return guards, mutations, nil
-}
-
-func enforceWorkflowChangeBindings(ctx context.Context, tx store.Tx, workspace, stream string, task map[string]any, stepID, routeID string, changes []workChange) error {
-	if routeID == "" {
-		return nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT correlation_id,spec_revision_id FROM journal_records WHERE workspace_id=? AND stream_id=? AND kind='workflow.started' ORDER BY stream_sequence`, workspace, stream)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var invocationID, workflowID string
-		if err := rows.Scan(&invocationID, &workflowID); err != nil {
-			return err
-		}
-		workflow, err := loadSpec(ctx, tx, workspace, workflowID, "workflow")
-		if err != nil {
-			return err
-		}
-		contract, found := WorkflowRouteContractForSpec(workflow, invocationID, stepID, routeID)
-		if !found {
-			continue
-		}
-		return enforceWorkflowBindingIDs(contract.DataBindingIDs, task, changes)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	return reject("precondition_failed", "workflow route definition is unavailable")
-}
-
 func (e *Executor) enforceWorkflowChangeBindingsRhiza(ctx context.Context, workspace, stream string, task map[string]any, stepID, routeID string, changes []workChange, statements *[]rhiza.SQLStatement) error {
 	if routeID == "" {
 		return nil
@@ -478,6 +284,20 @@ func (e *Executor) enforceWorkflowChangeBindingsRhiza(ctx context.Context, works
 		return err
 	}
 	return reject("precondition_failed", "workflow route definition is unavailable")
+}
+
+func splitRhizaWorkChangePlan(statements []rhiza.SQLStatement) (guards, mutations []rhiza.SQLStatement, err error) {
+	for _, statement := range statements {
+		if len(statement.OutputRefs) != 0 {
+			return nil, nil, reject("validation_failed", "Work change planner cannot reorder statement output references")
+		}
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(statement.SQL)), "SELECT") {
+			guards = append(guards, statement)
+		} else {
+			mutations = append(mutations, statement)
+		}
+	}
+	return guards, mutations, nil
 }
 
 func enforceWorkflowBindingIDs(allowed []string, task map[string]any, changes []workChange) error {

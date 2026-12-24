@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/store"
 )
 
 func TestProjectionSnapshotConcurrentUpdates(t *testing.T) {
-	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "snapshot.sqlite")})
+	db, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +33,7 @@ func TestProjectionSnapshotConcurrentUpdates(t *testing.T) {
 		t.Fatal(r.Body.String())
 	}
 	var typeID string
-	if err := db.DB().QueryRow(`SELECT id FROM object_types WHERE workspace_id=?`, id).Scan(&typeID); err != nil {
+	if err := testDBQueryRow(db, `SELECT id FROM object_types WHERE workspace_id=?`, id).Scan(&typeID); err != nil {
 		t.Fatal(err)
 	}
 	collection := "/api/v1/workspaces/" + id + "/object-types/" + typeID + "/objects"
@@ -43,10 +42,10 @@ func TestProjectionSnapshotConcurrentUpdates(t *testing.T) {
 	}
 	var objectID string
 	var base int64
-	if err := db.DB().QueryRow(`SELECT id FROM object_instances WHERE workspace_id=?`, id).Scan(&objectID); err != nil {
+	if err := testDBQueryRow(db, `SELECT id FROM object_instances WHERE workspace_id=?`, id).Scan(&objectID); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.DB().QueryRow(`SELECT MAX(projection_sequence) FROM projection_events WHERE workspace_id=?`, id).Scan(&base); err != nil {
+	if err := testDBQueryRow(db, `SELECT MAX(projection_sequence) FROM projection_events WHERE workspace_id=?`, id).Scan(&base); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -95,21 +94,21 @@ func TestProjectionSnapshotConcurrentUpdates(t *testing.T) {
 }
 
 func TestProjectionSnapshotSequenceReadError(t *testing.T) {
-	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "snapshot.sqlite")})
+	db, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	handler := newTestServer(db)
 	defer handler.Close()
-	if _, err := db.DB().Exec(`ALTER TABLE projection_events RENAME TO unavailable_projection_events`); err != nil {
+	if _, err := testDBExec(db, `ALTER TABLE projection_events RENAME TO unavailable_projection_events`); err != nil {
 		t.Fatal(err)
 	}
 	r := request(t, handler, "GET", "/api/v1/workspaces/w/projection/snapshot", nil)
 	if r.Code < 500 {
 		t.Fatalf("sequence error hidden: %d %s", r.Code, r.Body.String())
 	}
-	if _, err := db.DB().Exec(`ALTER TABLE unavailable_projection_events RENAME TO projection_events`); err != nil {
+	if _, err := testDBExec(db, `ALTER TABLE unavailable_projection_events RENAME TO projection_events`); err != nil {
 		t.Fatal(err)
 	}
 	r = request(t, handler, "GET", "/api/v1/workspaces/w/projection/snapshot", nil)

@@ -45,24 +45,11 @@ const maxReadSnapshotAttempts = 8
 
 var errReadSnapshotChanged = errors.New("read snapshot changed")
 
-// ReadSnapshot runs bounded reads against one materialized state. SQLite uses
-// one read transaction; Rhiza retries when individual Query responses report
-// different applied slots.
+// ReadSnapshot runs bounded reads against one materialized state, retrying when
+// individual Query responses report different applied slots.
 func (s *Store) ReadSnapshot(ctx context.Context, consistency ReadConsistency, fn func(SnapshotReader) error) (ReadVersion, error) {
 	if err := validateReadConsistency(consistency); err != nil {
 		return ReadVersion{}, err
-	}
-	if s.runtime == nil {
-		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if err != nil {
-			return ReadVersion{}, err
-		}
-		reader := sqlSnapshotReader{tx: tx}
-		if err := fn(reader); err != nil {
-			_ = tx.Rollback()
-			return ReadVersion{}, err
-		}
-		return ReadVersion{}, tx.Commit()
 	}
 	for range maxReadSnapshotAttempts {
 		reader := &rhizaSnapshotReader{store: s, consistency: consistency}
@@ -81,14 +68,30 @@ func (s *Store) ReadSnapshot(ctx context.Context, consistency ReadConsistency, f
 	return ReadVersion{}, fmt.Errorf("read snapshot changed during %d attempts", maxReadSnapshotAttempts)
 }
 
+func (s *Store) queryRhiza(ctx context.Context, req rhiza.QueryRequest) (rhiza.QueryResponse, error) {
+	backoff := 5 * time.Millisecond
+	for attempt := range maxReadSnapshotAttempts {
+		response, err := s.runtime.Query(ctx, req)
+		if !errors.Is(err, rhiza.ErrOverloaded) || attempt+1 == maxReadSnapshotAttempts {
+			return response, err
+		}
+		select {
+		case <-ctx.Done():
+			return rhiza.QueryResponse{}, ctx.Err()
+		case <-time.After(backoff):
+			if backoff < 40*time.Millisecond {
+				backoff *= 2
+			}
+		}
+	}
+	return rhiza.QueryResponse{}, rhiza.ErrOverloaded
+}
+
 func (s *Store) ReadRow(ctx context.Context, consistency ReadConsistency, query string, args ...any) Row {
 	if err := validateReadConsistency(consistency); err != nil {
 		return memoryRow{err: err}
 	}
-	if s.runtime == nil {
-		return sqlRow{Row: s.db.QueryRowContext(ctx, query, args...)}
-	}
-	response, err := s.runtime.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
+	response, err := s.queryRhiza(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
 	version := ReadVersion{AppliedSlot: response.AppliedSlot, ConsensusTip: response.ConsensusTip}
 	if err != nil {
 		return memoryRow{err: err, version: version}
@@ -103,14 +106,7 @@ func (s *Store) ReadRows(ctx context.Context, consistency ReadConsistency, query
 	if err := validateReadConsistency(consistency); err != nil {
 		return nil, err
 	}
-	if s.runtime == nil {
-		rows, err := s.db.QueryContext(ctx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		return sqlRows{Rows: rows}, nil
-	}
-	response, err := s.runtime.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
+	response, err := s.queryRhiza(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: string(consistency)})
 	if err != nil {
 		return nil, err
 	}
@@ -125,28 +121,6 @@ func validateReadConsistency(consistency ReadConsistency) error {
 		return fmt.Errorf("unsupported read consistency %q", consistency)
 	}
 	return nil
-}
-
-type sqlRow struct{ *sql.Row }
-
-func (sqlRow) Version() ReadVersion { return ReadVersion{} }
-
-type sqlRows struct{ *sql.Rows }
-
-func (sqlRows) Version() ReadVersion { return ReadVersion{} }
-
-type sqlSnapshotReader struct{ tx *sql.Tx }
-
-func (r sqlSnapshotReader) ReadRow(ctx context.Context, query string, args ...any) Row {
-	return sqlRow{Row: r.tx.QueryRowContext(ctx, query, args...)}
-}
-
-func (r sqlSnapshotReader) ReadRows(ctx context.Context, query string, args ...any) (Rows, error) {
-	rows, err := r.tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return sqlRows{Rows: rows}, nil
 }
 
 type rhizaSnapshotReader struct {

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/kernel"
@@ -12,7 +11,7 @@ import (
 
 func TestReactiveUnknownIsClaimedNotRejectedOrResubmitted(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
+	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +22,7 @@ func TestReactiveUnknownIsClaimedNotRejectedOrResubmitted(t *testing.T) {
 		`INSERT INTO reactive_rules(id,workspace_id,automation_id,rule_key,name,status,current_revision_id,version,activation_event_cursor,circuit_breaker_status,created_at,updated_at,created_by_principal_id,updated_by_principal_id) VALUES('r','w','auto','r','R','active','rev',1,'0','closed','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','dev','dev')`,
 		`INSERT INTO reactive_rule_revisions(id,workspace_id,rule_id,automation_id,definition_schema_version,definition_hash,requested_actor_json,trigger_json,predicates_json,action_json,idempotency_json,limits_json,created_at,created_by_principal_id) VALUES('rev','w','r','auto',1,'sha256:x','{}','{}','{}','{}','{}','{"failure_threshold":3}','2026-01-01T00:00:00Z','dev')`,
 	} {
-		if _, err := db.DB().Exec(q); err != nil {
+		if _, err := testDBExec(db, q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -51,7 +50,7 @@ func TestReactiveUnknownIsClaimedNotRejectedOrResubmitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	var status string
-	if err := db.DB().QueryRow(`SELECT dispatch_status FROM reactive_rule_evaluations WHERE id='eval'`).Scan(&status); err != nil || status != "dispatched" || calls != 1 {
+	if err := testDBQueryRow(db, `SELECT dispatch_status FROM reactive_rule_evaluations WHERE id='eval'`).Scan(&status); err != nil || status != "dispatched" || calls != 1 {
 		t.Fatalf("status=%s calls=%d err=%v", status, calls, err)
 	}
 }

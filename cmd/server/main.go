@@ -25,9 +25,8 @@ func main() {
 
 func runServer() (result error) {
 	bind := flag.String("bind", env("COMPOS_BIND", "127.0.0.1:3000"), "listen address")
-	database := flag.String("database", env("COMPOS_SQLITE_PATH", "compos.sqlite"), "SQLite database path")
+	dataDir := flag.String("data-dir", env("COMPOS_DATA_DIR", "compos-data"), "local Rhiza data directory (used when no RHIZA_* settings are set)")
 	executor := flag.String("executor", env("COMPOS_EXECUTOR_URL", ""), "optional external workflow executor service URL")
-	backup := flag.String("backup", "", "write an online backup and exit")
 	healthcheck := flag.String("healthcheck", "", "check HTTP health URL and exit")
 	flag.Parse()
 	if *healthcheck != "" {
@@ -41,13 +40,7 @@ func runServer() (result error) {
 	defer cancel()
 	var db *store.Store
 	var err error
-	_, sqliteSet := os.LookupEnv("COMPOS_SQLITE_PATH")
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "database" {
-			sqliteSet = true
-		}
-	})
-	config, managed, err := storageConfig(sqliteSet)
+	config, managed, err := storageConfig()
 	if err != nil {
 		return err
 	}
@@ -60,7 +53,7 @@ func runServer() (result error) {
 		rhizaMemberCount = len(config.Members)
 		db, err = store.OpenDirectRhizaApp(ctx)
 	} else {
-		db, err = store.Open(ctx, store.Options{Path: *database})
+		db, err = store.OpenLocalRhiza(ctx, *dataDir)
 	}
 	stopStartupCancel()
 	if err != nil {
@@ -69,27 +62,6 @@ func runServer() (result error) {
 	defer func() {
 		if err := db.Close(); err != nil {
 			result = errors.Join(result, fmt.Errorf("close database: %w", err))
-		}
-	}()
-	if *backup != "" {
-		return db.Backup(shutdown, *backup)
-	}
-	maintenanceDone := make(chan struct{})
-	maintenanceStopped := make(chan struct{})
-	defer func() { close(maintenanceDone); <-maintenanceStopped }()
-	go func() {
-		defer close(maintenanceStopped)
-		ticker := time.NewTicker(24 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				if err := db.Optimize(shutdown); err != nil {
-					log.Printf("sqlite planner optimization failed: %v", err)
-				}
-			case <-maintenanceDone:
-				return
-			}
 		}
 	}()
 	handler := server.New(db)
@@ -106,16 +78,13 @@ func runServer() (result error) {
 	if managed {
 		log.Print("compos-server topology=experimental-unsafe/managed-rhiza")
 	} else {
-		log.Printf("compos-server topology=%s", topologyLabel(db.Kind(), rhizaMemberCount))
+		log.Printf("compos-server topology=%s", topologyLabel(rhizaMemberCount))
 	}
 	log.Printf("compos-server listening on http://%s", listener.Addr())
 	return serveUntilDrained(shutdown, listener, db.WithGuardProbe(handler), 10*time.Second)
 }
 
-func topologyLabel(storage string, members int) string {
-	if storage == "sqlite" {
-		return "standalone/sqlite"
-	}
+func topologyLabel(members int) string {
 	if members > 1 {
 		return "ha/rhiza"
 	}

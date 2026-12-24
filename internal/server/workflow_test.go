@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +45,7 @@ func TestCompositeWorkflowReplaysToOneCompletion(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var completed int
-		if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed); err != nil {
+		if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed); err != nil {
 			t.Fatal(err)
 		}
 		if completed == 1 {
@@ -63,17 +62,17 @@ func TestCompositeWorkflowReplaysToOneCompletion(t *testing.T) {
 	}
 
 	var state string
-	if err := s.DB().QueryRow(`SELECT state_key FROM object_instances WHERE id=?`, object.Aggregate.ID).Scan(&state); err != nil || state != "approved" {
+	if err := testDBQueryRow(s, `SELECT state_key FROM object_instances WHERE id=?`, object.Aggregate.ID).Scan(&state); err != nil || state != "approved" {
 		t.Fatalf("state=%q err=%v", state, err)
 	}
 	for kind, want := range map[string]int{"workflow.started": 1, "workflow.completed": 1, "function.requested": 2, "function.succeeded": 2, "domain.event.emitted": 2, "work.satisfied": 1} {
 		var got int
-		if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind=?`, workID, kind).Scan(&got); err != nil || got != want {
+		if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind=?`, workID, kind).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s=%d want=%d err=%v", kind, got, want, err)
 		}
 	}
 	var terminal string
-	if err := s.DB().QueryRow(`SELECT payload_json FROM journal_records WHERE stream_id=? AND kind='function.succeeded' AND spec_revision_id=?`, workID, composite.Aggregate.ID).Scan(&terminal); err != nil {
+	if err := testDBQueryRow(s, `SELECT payload_json FROM journal_records WHERE stream_id=? AND kind='function.succeeded' AND spec_revision_id=?`, workID, composite.Aggregate.ID).Scan(&terminal); err != nil {
 		t.Fatal(err)
 	}
 	var payload map[string]any
@@ -112,7 +111,7 @@ func TestParallelWorkflowFansOutAndJoinsMappedOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows, err := s.DB().Query(`SELECT spec_revision_id,correlation_id FROM journal_records WHERE stream_id=? AND kind='function.requested' AND spec_revision_id IN (?,?)`, workID, left.Aggregate.ID, right.Aggregate.ID)
+	rows, err := testDBQuery(s, `SELECT spec_revision_id,correlation_id FROM journal_records WHERE stream_id=? AND kind='function.requested' AND spec_revision_id IN (?,?)`, workID, left.Aggregate.ID, right.Aggregate.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +128,7 @@ func TestParallelWorkflowFansOutAndJoinsMappedOutputs(t *testing.T) {
 		t.Fatalf("parallel fan-out requests=%v", invocations)
 	}
 	for specID, value := range map[string]string{left.Aggregate.ID: "L", right.Aggregate.ID: "R"} {
-		if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+value, "wks_1", "executor", "cb_"+value, "sha256:"+strings.Repeat("0", 64), `{}`, "2026-01-01T00:00:00Z"); err != nil {
+		if _, err := testDBExec(s, `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+value, "wks_1", "executor", "cb_"+value, "sha256:"+strings.Repeat("0", 64), `{}`, "2026-01-01T00:00:00Z"); err != nil {
 			t.Fatal(err)
 		}
 		raw, _ := json.Marshal(map[string]any{"invocation_id": invocations[specID], "callback_id": "cb_" + value, "adapter_inbound_event_id": "cb_" + value, "execution_id": "exec_" + value, "provider_key": "test.echo", "provider_run_ref": "exec_" + value, "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"value": value}})
@@ -141,7 +140,7 @@ func TestParallelWorkflowFansOutAndJoinsMappedOutputs(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var terminal string
-		err := s.DB().QueryRow(`SELECT payload_json FROM journal_records WHERE stream_id=? AND kind='function.succeeded' AND spec_revision_id=?`, workID, composite.Aggregate.ID).Scan(&terminal)
+		err := testDBQueryRow(s, `SELECT payload_json FROM journal_records WHERE stream_id=? AND kind='function.succeeded' AND spec_revision_id=?`, workID, composite.Aggregate.ID).Scan(&terminal)
 		if err == nil {
 			var payload map[string]any
 			_ = json.Unmarshal([]byte(terminal), &payload)
@@ -189,19 +188,19 @@ func TestWorkflowRouteWaitsForSubmissionWithoutAwaitNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	var completed int
-	_ = s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed)
+	_ = testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed)
 	if completed != 0 {
 		t.Fatal("human route completed before submission")
 	}
 	var routeStepID, routeID string
-	if err := s.DB().QueryRow(`SELECT json_extract(payload_json,'$.workflow_step_id'),json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_route_id') IS NOT NULL ORDER BY stream_sequence DESC LIMIT 1`, workID).Scan(&routeStepID, &routeID); err != nil {
+	if err := testDBQueryRow(s, `SELECT json_extract(payload_json,'$.workflow_step_id'),json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_route_id') IS NOT NULL ORDER BY stream_sequence DESC LIMIT 1`, workID).Scan(&routeStepID, &routeID); err != nil {
 		t.Fatal(err)
 	}
 	execute("cmd_route_submit", "work.submit", "work_stream", &workID, map[string]any{"workflow_step_id": routeStepID, "workflow_route_id": routeID, "submission": map[string]any{"decision": "approved"}})
 	if err := handler.advanceWorkflows(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed)
+	_ = testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed)
 	if completed != 1 {
 		t.Fatalf("workflow completions=%d", completed)
 	}
@@ -252,7 +251,7 @@ func TestWorkflowRouteUsesPinnedSchemaAndSubmittingHumanForNextInvoke(t *testing
 		t.Fatal(err)
 	}
 	var stepID, routeID string
-	if err := s.DB().QueryRow(`SELECT json_extract(payload_json,'$.workflow_step_id'),json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' ORDER BY stream_sequence DESC LIMIT 1`, workID).Scan(&stepID, &routeID); err != nil {
+	if err := testDBQueryRow(s, `SELECT json_extract(payload_json,'$.workflow_step_id'),json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' ORDER BY stream_sequence DESC LIMIT 1`, workID).Scan(&stepID, &routeID); err != nil {
 		t.Fatal(err)
 	}
 	submit := func(id string, principal string, submission map[string]any, changes []any) error {
@@ -289,7 +288,7 @@ func TestWorkflowRouteUsesPinnedSchemaAndSubmittingHumanForNextInvoke(t *testing
 	}
 	var quoteTitle, quoteValues string
 	var quoteVersion int
-	if err := s.DB().QueryRow(`SELECT title,payload_json,version FROM object_instances WHERE id=?`, quote.Aggregate.ID).Scan(&quoteTitle, &quoteValues, &quoteVersion); err != nil {
+	if err := testDBQueryRow(s, `SELECT title,payload_json,version FROM object_instances WHERE id=?`, quote.Aggregate.ID).Scan(&quoteTitle, &quoteValues, &quoteVersion); err != nil {
 		t.Fatal(err)
 	}
 	var updatedValues map[string]any
@@ -303,7 +302,7 @@ func TestWorkflowRouteUsesPinnedSchemaAndSubmittingHumanForNextInvoke(t *testing
 		t.Fatal(err)
 	}
 	var inputRaw string
-	if err := s.DB().QueryRow(`SELECT payload_json FROM journal_records WHERE stream_id=? AND kind='function.requested' AND spec_revision_id=?`, workID, child.Aggregate.ID).Scan(&inputRaw); err != nil {
+	if err := testDBQueryRow(s, `SELECT payload_json FROM journal_records WHERE stream_id=? AND kind='function.requested' AND spec_revision_id=?`, workID, child.Aggregate.ID).Scan(&inputRaw); err != nil {
 		t.Fatal(err)
 	}
 	var payload map[string]any
@@ -314,10 +313,10 @@ func TestWorkflowRouteUsesPinnedSchemaAndSubmittingHumanForNextInvoke(t *testing
 		t.Fatalf("next input=%v", payload["input"])
 	}
 	var invocationID, invokePrincipal string
-	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='workflow.started'`, workID).Scan(&invocationID); err != nil {
+	if err := testDBQueryRow(s, `SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='workflow.started'`, workID).Scan(&invocationID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().QueryRow(`SELECT principal_id FROM command_ledger WHERE command_id=?`, workflowCommandID(invocationID, "use-review", "invoke")).Scan(&invokePrincipal); err != nil || invokePrincipal != "reviewer" {
+	if err := testDBQueryRow(s, `SELECT principal_id FROM command_ledger WHERE command_id=?`, workflowCommandID(invocationID, "use-review", "invoke")).Scan(&invokePrincipal); err != nil || invokePrincipal != "reviewer" {
 		t.Fatalf("next invoke principal=%q err=%v", invokePrincipal, err)
 	}
 }
@@ -356,7 +355,7 @@ func TestParallelWorkflowRoutesConvergeByStepIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var routes int
-	if err := s.DB().QueryRow(`SELECT COUNT(DISTINCT json_extract(payload_json,'$.workflow_step_id')) FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_step_id') IS NOT NULL`, workID).Scan(&routes); err != nil || routes != 2 {
+	if err := testDBQueryRow(s, `SELECT COUNT(DISTINCT json_extract(payload_json,'$.workflow_step_id')) FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_step_id') IS NOT NULL`, workID).Scan(&routes); err != nil || routes != 2 {
 		t.Fatalf("workflow routes=%d err=%v", routes, err)
 	}
 	ambiguousPayload, _ := json.Marshal(map[string]any{"submission": map[string]any{"decision": "ambiguous"}})
@@ -365,7 +364,7 @@ func TestParallelWorkflowRoutesConvergeByStepIdentity(t *testing.T) {
 	}
 	for i, stepID := range []string{"left_review", "right_review"} {
 		var routeID string
-		if err := s.DB().QueryRow(`SELECT json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_step_id')=?`, workID, stepID).Scan(&routeID); err != nil {
+		if err := testDBQueryRow(s, `SELECT json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_step_id')=?`, workID, stepID).Scan(&routeID); err != nil {
 			t.Fatal(err)
 		}
 		execute(fmt.Sprintf("cmd_parallel_route_submit_%d", i), "work.submit", "work_stream", &workID, map[string]any{"workflow_step_id": stepID, "workflow_route_id": routeID, "submission": map[string]any{"decision": stepID}})
@@ -373,13 +372,13 @@ func TestParallelWorkflowRoutesConvergeByStepIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		var completed int
-		_ = s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed)
+		_ = testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='workflow.completed'`, workID).Scan(&completed)
 		if completed != i {
 			t.Fatalf("after submission %d workflow completions=%d", i+1, completed)
 		}
 	}
 	var submittedSteps int
-	if err := s.DB().QueryRow(`SELECT COUNT(DISTINCT json_extract(payload_json,'$.workflow_step_id')) FROM journal_records WHERE stream_id=? AND kind='work.submitted'`, workID).Scan(&submittedSteps); err != nil || submittedSteps != 2 {
+	if err := testDBQueryRow(s, `SELECT COUNT(DISTINCT json_extract(payload_json,'$.workflow_step_id')) FROM journal_records WHERE stream_id=? AND kind='work.submitted'`, workID).Scan(&submittedSteps); err != nil || submittedSteps != 2 {
 		t.Fatalf("submitted step identities=%d err=%v", submittedSteps, err)
 	}
 }
@@ -416,7 +415,7 @@ func TestRepeatedWorkflowInvocationsKeepRouteSubmissionsIsolated(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := s.DB().Query(`SELECT json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_step_id')='review' ORDER BY stream_sequence`, workID)
+	rows, err := testDBQuery(s, `SELECT json_extract(payload_json,'$.workflow_route_id') FROM journal_records WHERE stream_id=? AND kind='work.routed' AND json_extract(payload_json,'$.workflow_step_id')='review' ORDER BY stream_sequence`, workID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +431,7 @@ func TestRepeatedWorkflowInvocationsKeepRouteSubmissionsIsolated(t *testing.T) {
 	if len(routeIDs) != 2 || routeIDs[0] == routeIDs[1] {
 		t.Fatalf("workflow route IDs=%v", routeIDs)
 	}
-	invocationRows, err := s.DB().Query(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='workflow.started' ORDER BY stream_sequence`, workID)
+	invocationRows, err := testDBQuery(s, `SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='workflow.started' ORDER BY stream_sequence`, workID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +470,7 @@ func TestSpecPublishRejectsReachableWorkflowFunctionCycle(t *testing.T) {
 		{"spc_cycle_workflow", "cycle-workflow", "workflow", string(workflowRaw)},
 		{"spc_cycle_function", "cycle-function", "function", string(functionRaw)},
 	} {
-		if _, err := s.DB().Exec(`INSERT INTO spec_revisions(id,workspace_id,family_id,revision,kind,payload_json,digest,created_at,created_by_principal_id) VALUES(?,'wks_1',?,1,?,?,'sha256:test','2026-01-01T00:00:00Z','dev')`, values...); err != nil {
+		if _, err := testDBExec(s, `INSERT INTO spec_revisions(id,workspace_id,family_id,revision,kind,payload_json,digest,created_at,created_by_principal_id) VALUES(?,'wks_1',?,1,?,?,'sha256:test','2026-01-01T00:00:00Z','dev')`, values...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -504,8 +503,8 @@ func TestWorkDeadlineSchedulerAppendsOneReactiveFact(t *testing.T) {
 		t.Fatal(err)
 	}
 	var facts, events int
-	_ = s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='work.deadline.reached'`, workID).Scan(&facts)
-	_ = s.DB().QueryRow(`SELECT COUNT(*) FROM activities WHERE aggregate_id=? AND event_type='work.deadline.reached'`, workID).Scan(&events)
+	_ = testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='work.deadline.reached'`, workID).Scan(&facts)
+	_ = testDBQueryRow(s, `SELECT COUNT(*) FROM activities WHERE aggregate_id=? AND event_type='work.deadline.reached'`, workID).Scan(&events)
 	if facts != 1 || events != 1 {
 		t.Fatalf("deadline facts=%d events=%d", facts, events)
 	}
@@ -516,7 +515,7 @@ func TestWorkDeadlineSchedulerAppendsOneReactiveFact(t *testing.T) {
 }
 
 func TestWorkflowSchedulerStopsWhenStoreCloses(t *testing.T) {
-	s, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "closed.sqlite")})
+	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,13 +545,13 @@ func workflowTaskSpec(name, goal, state string) map[string]any {
 func newWorkflowTestRuntime(t *testing.T) (*store.Store, *Server, workflowTestExecute) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "workflow.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	now := "2026-01-01T00:00:00Z"
-	if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 

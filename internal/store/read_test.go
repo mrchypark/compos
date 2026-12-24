@@ -71,9 +71,9 @@ func TestReadSnapshotRetriesEvenWhenCallbackMapsReadError(t *testing.T) {
 	}
 }
 
-func TestReadBoundaryOnSQLite(t *testing.T) {
+func TestReadBoundaryOnLocalRhiza(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, Options{Path: t.TempDir() + "/compos.db"})
+	s, err := OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,9 +135,9 @@ func TestMemoryRowScanNormalizesTimeAsRFC3339(t *testing.T) {
 	}
 }
 
-func TestReadSnapshotUsesOneSQLiteTransaction(t *testing.T) {
+func TestReadSnapshotOnLocalRhiza(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, Options{Path: t.TempDir() + "/compos.db"})
+	s, err := OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

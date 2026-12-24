@@ -3,7 +3,6 @@ package kernel
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,7 +19,7 @@ func TestWorkflowCompletionCannotCrossTerminalWork(t *testing.T) {
 			if rhizaStore {
 				s, err = store.OpenRhiza(ctx, rhiza.Config{ClusterID: "workflow-terminal", NodeID: "n1", DataDir: t.TempDir()})
 			} else {
-				s, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+				s, err = store.OpenLocalRhiza(ctx, t.TempDir())
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -31,7 +30,7 @@ func TestWorkflowCompletionCannotCrossTerminalWork(t *testing.T) {
 				one := int64(1)
 				err = s.ApplyStatements(ctx, "fixture", []rhiza.SQLStatement{{SQL: `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, Args: []any{now, now}, ExpectedRowsAffected: &one}})
 			} else {
-				_, err = s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now)
+				_, err = testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -40,7 +39,7 @@ func TestWorkflowCompletionCannotCrossTerminalWork(t *testing.T) {
 			if rhizaStore {
 				e = testStoreExecutor(s)
 			} else {
-				e = testExecutor(s.DB())
+				e = testExecutor(s)
 			}
 			e.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 			exec := func(id, typ, aggregate string, target *string, payload any, source string) Receipt {
