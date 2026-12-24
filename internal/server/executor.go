@@ -480,6 +480,8 @@ func (s *Server) runExecutorDispatcher(ctx context.Context) {
 	defer close(s.executorDone)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	tableWatch, stopWatch, _ := s.store.WatchTables("outbox_events", "adapter_inbound_events")
+	defer stopWatch()
 	var cursor executorCursor
 	for {
 		if err := s.reducePendingExecutorCallbacks(ctx, &cursor); err != nil && !errors.Is(err, context.Canceled) {
@@ -493,6 +495,10 @@ func (s *Server) runExecutorDispatcher(ctx context.Context) {
 			return
 		case <-ticker.C:
 		case <-s.executorWake:
+		case _, ok := <-tableWatch:
+			if !ok {
+				tableWatch = nil
+			}
 		}
 	}
 }

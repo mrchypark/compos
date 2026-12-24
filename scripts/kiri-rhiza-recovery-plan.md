@@ -8,7 +8,7 @@ The printed evidence directory contains source hashes,
 run parameters and cleanup status. Direct mode uses Kiri Kubernetes with
 VersityGW, and checks restoration after clean shutdown. Managed mode runs a
 disposable, privileged k3s node inside Kiri Docker, with its own CRDs,
-Floci S3 and the v0.51.1 operator. Manual `OFF` cutover via `recover-source-uid`
+Floci S3 and the v0.54.2 operator. Manual `OFF` cutover via `recover-source-uid`
 was removed in Rhiza v0.48.7, so the default managed run uses
 `COMPOS_TEST_RECOVERY=A` (`A` or `B`) and does not accept `COMPOS_TEST_CHAOS=1`.
 Inspect the operator image, automatic transition, Service routing, old and new UIDs,
@@ -27,7 +27,7 @@ and are not enabled for this SQL/KV drill.
 ## Automatic GuardOnly A/B
 
 Use A for the isolated demonstration. B selects the same automatic path in
-v0.51.1; use a new run if separate B evidence is needed. Do not set
+v0.54.2; use a new run if separate B evidence is needed. Do not set
 `COMPOS_TEST_CHAOS=1` or use the PodChaos helper for this scenario.
 
 ```sh
