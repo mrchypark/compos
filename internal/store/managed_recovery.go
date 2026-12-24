@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
@@ -85,9 +86,36 @@ func (s *Store) recoverManagedSQL(ctx context.Context, requestID string) (rhiza.
 	return *r.SQL, nil
 }
 
+type resolveExecuteRuntime interface {
+	ResolveExecute(context.Context, rhiza.ExecuteRequest) (rhiza.ResolveExecuteResult, error)
+}
+
+func (s *Store) resolveDirectUnknown(ctx context.Context, request rhiza.ExecuteRequest, origErr error) (rhiza.ExecuteResponse, error) {
+	resolver, ok := s.runtime.(resolveExecuteRuntime)
+	if !ok {
+		return rhiza.ExecuteResponse{}, origErr
+	}
+	resolveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	// Catch up local materialized state before reading local _rhiza_idempotency.
+	if _, err := s.runtime.Query(resolveCtx, rhiza.QueryRequest{SQL: "SELECT 1", Consistency: "linearizable"}); err != nil {
+		return rhiza.ExecuteResponse{}, origErr
+	}
+	resolved, err := resolver.ResolveExecute(resolveCtx, request)
+	if err != nil || resolved.State != rhiza.ResolveExecuteRetained || resolved.Receipt == nil ||
+		resolved.Durability == rhiza.ResolveExecuteDurabilityUnknown {
+		return rhiza.ExecuteResponse{}, origErr
+	}
+	return rhiza.ExecuteResponse{MutationReceipt: *resolved.Receipt, Statements: resolved.Statements}, nil
+}
+
 func (s *Store) executeRhiza(ctx context.Context, request rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
 	if s.recoverSQL == nil {
-		return s.runtime.Execute(ctx, request)
+		response, err := s.runtime.Execute(ctx, request)
+		if errors.Is(err, rhiza.ErrCommitUnknown) {
+			return s.resolveDirectUnknown(ctx, request, err)
+		}
+		return response, err
 	}
 	if err := s.acquireManagedSQL(ctx); err != nil {
 		return rhiza.ExecuteResponse{}, err

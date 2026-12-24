@@ -14,6 +14,7 @@ import (
 	"github.com/mrchypark/compos/internal/store"
 	"github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/network"
 )
 
 func (e *Executor) executeRhiza(ctx context.Context, principal string, actor Actor, c Command) (receipt Receipt, err error) {
@@ -312,10 +313,13 @@ func rhizaAvailabilityError(err error) error {
 		return result
 	}
 	if errors.Is(err, rhiza.ErrCommitUnknown) {
-		var unknown *store.UnknownSQLCommit
 		result := &CommandError{Outcome: "commit_unknown", Message: "Rhiza commit outcome is unknown; preserve the original request and do not submit a replacement", Retryable: false}
+		var unknown *store.UnknownSQLCommit
+		var netUnknown *network.CommitUnknownError
 		if errors.As(err, &unknown) {
 			result.RequestID = unknown.RequestID
+		} else if errors.As(err, &netUnknown) {
+			result.RequestID = netUnknown.RequestID
 		}
 		return result
 	}
