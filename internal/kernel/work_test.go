@@ -2,9 +2,7 @@ package kernel
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,17 +12,17 @@ import (
 
 func TestWorldSpecJournalPurchaseApproval(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	now := "2026-01-01T00:00:00Z"
-	if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 
-	executor := testExecutor(s.DB())
+	executor := testExecutor(s)
 	executor.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 	typeReceipt := execute(t, executor, "dev", command("cmd_type", "idem_type", "object_type.define", "object_type", nil, map[string]any{
@@ -92,13 +90,13 @@ func TestWorldSpecJournalPurchaseApproval(t *testing.T) {
 
 	var state string
 	var version int64
-	if err := s.DB().QueryRow(`SELECT state_key,version FROM object_instances WHERE id=?`, objectID).Scan(&state, &version); err != nil {
+	if err := testDBQueryRow(s, `SELECT state_key,version FROM object_instances WHERE id=?`, objectID).Scan(&state, &version); err != nil {
 		t.Fatal(err)
 	}
 	if state != "approved" || version != 2 {
 		t.Fatalf("world state=%s version=%d", state, version)
 	}
-	rows, err := s.DB().Query(`SELECT stream_sequence,kind FROM journal_records WHERE workspace_id='wks_1' AND stream_id=? ORDER BY stream_sequence`, workID)
+	rows, err := s.ReadRows(ctx, store.ReadLinearizable, `SELECT stream_sequence,kind FROM journal_records WHERE workspace_id='wks_1' AND stream_id=? ORDER BY stream_sequence`, workID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,10 +122,10 @@ func TestWorldSpecJournalPurchaseApproval(t *testing.T) {
 			t.Fatalf("journal kinds=%v", got)
 		}
 	}
-	if _, err := s.DB().Exec(`UPDATE journal_records SET kind='work.cancelled' WHERE workspace_id='wks_1' AND stream_id=? AND stream_sequence=1`, workID); err == nil {
+	if _, err := testDBExec(s, `UPDATE journal_records SET kind='work.cancelled' WHERE workspace_id='wks_1' AND stream_id=? AND stream_sequence=1`, workID); err == nil {
 		t.Fatal("journal record update unexpectedly succeeded")
 	}
-	if _, err := s.DB().Exec(`UPDATE spec_revisions SET revision=2 WHERE id=?`, taskReceipt.Aggregate.ID); err == nil {
+	if _, err := testDBExec(s, `UPDATE spec_revisions SET revision=2 WHERE id=?`, taskReceipt.Aggregate.ID); err == nil {
 		t.Fatal("spec revision update unexpectedly succeeded")
 	}
 
@@ -147,10 +145,10 @@ func TestWorldSpecJournalPurchaseApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	var successes, satisfied int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='function.succeeded'`, secondWorkID).Scan(&successes); err != nil {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='function.succeeded'`, secondWorkID).Scan(&successes); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='work.satisfied'`, secondWorkID).Scan(&satisfied); err != nil {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='work.satisfied'`, secondWorkID).Scan(&satisfied); err != nil {
 		t.Fatal(err)
 	}
 	if successes != 1 || satisfied != 0 {
@@ -165,11 +163,11 @@ func TestKernelFunctionCannotForceObjectMove(t *testing.T) {
 		open func(*testing.T) *store.Store
 	}{
 		{"sqlite", func(t *testing.T) *store.Store {
-			s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+			s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); err != nil {
+			if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"); err != nil {
 				t.Fatal(err)
 			}
 			return s
@@ -229,12 +227,12 @@ func TestKernelFunctionObjectUpdateUsesPinnedWorkObject(t *testing.T) {
 		open func(*testing.T) *store.Store
 	}{
 		{name: "sqlite", open: func(t *testing.T) *store.Store {
-			s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+			s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
 			now := "2026-01-01T00:00:00Z"
-			if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+			if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 				t.Fatal(err)
 			}
 
@@ -295,17 +293,17 @@ func TestKernelFunctionObjectUpdateUsesPinnedWorkObject(t *testing.T) {
 
 func TestExternalFunctionBindingsEmitPinnedExecutorRequests(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	now := "2026-01-01T00:00:00Z"
-	if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 
-	executor := testExecutor(s.DB())
+	executor := testExecutor(s)
 	executor.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 	execute(t, executor, "dev", command("cmd_type_external", "idem_type_external", "object_type.define", "object_type", nil, map[string]any{
@@ -349,7 +347,7 @@ func TestExternalFunctionBindingsEmitPinnedExecutorRequests(t *testing.T) {
 	if connectorReceipt.Aggregate.ID != workID || connectorReceipt.Aggregate.Version != 3 {
 		t.Fatalf("connector receipt=%+v", connectorReceipt.Aggregate)
 	}
-	assertExecutorOutbox(t, s.DB(), connectorInvoke.CommandID, "connector.invoke", "connector", "connector.invoke", "1", "gmail.messages.send")
+	assertExecutorOutbox(t, s, connectorInvoke.CommandID, "connector.invoke", "connector", "connector.invoke", "1", "gmail.messages.send")
 
 	native := execute(t, executor, "dev", command("cmd_native_spec", "idem_native_spec", "spec.publish", "spec_revision", nil, map[string]any{
 		"family_id": "message.render", "revision": 1, "kind": "function",
@@ -365,15 +363,15 @@ func TestExternalFunctionBindingsEmitPinnedExecutorRequests(t *testing.T) {
 	if nativeReceipt.Aggregate.ID != workID || nativeReceipt.Aggregate.Version != 4 {
 		t.Fatalf("native receipt=%+v", nativeReceipt.Aggregate)
 	}
-	assertExecutorOutbox(t, s.DB(), nativeInvoke.CommandID, "message.render", "native", "message.render", "2", "render")
+	assertExecutorOutbox(t, s, nativeInvoke.CommandID, "message.render", "native", "message.render", "2", "render")
 	var connectorInvocation string
-	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, connectorInvoke.CommandID).Scan(&connectorInvocation); err != nil {
+	if err := testDBQueryRow(s, `SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, connectorInvoke.CommandID).Scan(&connectorInvocation); err != nil {
 		t.Fatal(err)
 	}
 	result := command("cmd_connector_result", "executor:cb_connector", "function.record_result", "work_stream", &workID, map[string]any{
 		"invocation_id": connectorInvocation, "callback_id": "cb_connector", "adapter_inbound_event_id": "cb_connector", "execution_id": "exec_connector", "provider_key": "connector.invoke", "provider_run_ref": "exec_connector", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": "msg_1"},
 	})
-	insertExecutorEvidence(t, s.DB(), "cb_connector", now)
+	insertExecutorEvidence(t, s, "cb_connector", now)
 	result.Causation.Source = "adapter_reducer"
 	resultReceipt := execute(t, executor, "dev", result)
 	if resultReceipt.Aggregate.Version != 6 || execute(t, executor, "dev", result).Outcome != "duplicate" {
@@ -381,35 +379,35 @@ func TestExternalFunctionBindingsEmitPinnedExecutorRequests(t *testing.T) {
 	}
 
 	var requested, terminal int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='function.requested'`, workID).Scan(&requested); err != nil {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='function.requested'`, workID).Scan(&requested); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind IN ('function.succeeded','function.failed')`, workID).Scan(&terminal); err != nil {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind IN ('function.succeeded','function.failed')`, workID).Scan(&terminal); err != nil {
 		t.Fatal(err)
 	}
 	if requested != 2 || terminal != 1 {
 		t.Fatalf("external journal requested=%d terminal=%d", requested, terminal)
 	}
 	var emitted int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='domain.event.emitted' AND spec_revision_id=?`, workID, event.Aggregate.ID).Scan(&emitted); err != nil || emitted != 1 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='domain.event.emitted' AND spec_revision_id=?`, workID, event.Aggregate.ID).Scan(&emitted); err != nil || emitted != 1 {
 		t.Fatalf("automatic domain events=%d err=%v", emitted, err)
 	}
 	badEventInvoke := command("cmd_connector_bad_event", "idem_connector_bad_event", "function.invoke", "work_stream", &workID, map[string]any{"function_revision_id": connector.Aggregate.ID, "input": map[string]any{"recipient": "bad@example.com"}})
 	execute(t, executor, "dev", badEventInvoke)
 	var badInvocation string
-	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, badEventInvoke.CommandID).Scan(&badInvocation); err != nil {
+	if err := testDBQueryRow(s, `SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, badEventInvoke.CommandID).Scan(&badInvocation); err != nil {
 		t.Fatal(err)
 	}
 	badResult := command("cmd_connector_bad_result", "executor:cb_bad_event", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": badInvocation, "callback_id": "cb_bad_event", "adapter_inbound_event_id": "cb_bad_event", "execution_id": "exec_bad_event", "provider_key": "connector.invoke", "provider_run_ref": "exec_bad_event", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": 7}})
-	insertExecutorEvidence(t, s.DB(), "cb_bad_event", now)
+	insertExecutorEvidence(t, s, "cb_bad_event", now)
 	badResult.Causation.Source = "adapter_reducer"
 	execute(t, executor, "dev", badResult)
 	var failed int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND correlation_id=? AND kind='function.failed' AND json_extract(payload_json,'$.error_class')='event_schema_mismatch'`, workID, badInvocation).Scan(&failed); err != nil || failed != 1 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND correlation_id=? AND kind='function.failed' AND json_extract(payload_json,'$.error_class')='event_schema_mismatch'`, workID, badInvocation).Scan(&failed); err != nil || failed != 1 {
 		t.Fatalf("event mismatch failures=%d err=%v", failed, err)
 	}
 	var routedTo, reason string
-	if err := s.DB().QueryRow(`SELECT participant_id,json_extract(payload_json,'$.reason') FROM journal_records WHERE stream_id=? AND kind='work.routed' ORDER BY stream_sequence DESC LIMIT 1`, workID).Scan(&routedTo, &reason); err != nil || routedTo != "ops-reviewer" || reason != "Review final Function failure" {
+	if err := testDBQueryRow(s, `SELECT participant_id,json_extract(payload_json,'$.reason') FROM journal_records WHERE stream_id=? AND kind='work.routed' ORDER BY stream_sequence DESC LIMIT 1`, workID).Scan(&routedTo, &reason); err != nil || routedTo != "ops-reviewer" || reason != "Review final Function failure" {
 		t.Fatalf("failure policy route=%q reason=%q err=%v", routedTo, reason, err)
 	}
 
@@ -417,18 +415,18 @@ func TestExternalFunctionBindingsEmitPinnedExecutorRequests(t *testing.T) {
 	lateInvoke := command("cmd_connector_late", "idem_connector_late", "function.invoke", "work_stream", &workID, map[string]any{"function_revision_id": connector.Aggregate.ID, "input": map[string]any{"recipient": "late@example.com"}})
 	execute(t, executor, "dev", lateInvoke)
 	var lateInvocation string
-	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, lateInvoke.CommandID).Scan(&lateInvocation); err != nil {
+	if err := testDBQueryRow(s, `SELECT correlation_id FROM journal_records WHERE command_id=? AND kind='function.requested'`, lateInvoke.CommandID).Scan(&lateInvocation); err != nil {
 		t.Fatal(err)
 	}
 	execute(t, executor, "dev", command("cmd_cancel_before_function_result", "idem_cancel_before_function_result", "work.cancel", "work_stream", &workID, map[string]any{"reason": "no longer needed"}))
 	lateResult := command("cmd_connector_late_result", "executor:cb_late_function", "function.record_result", "work_stream", &workID, map[string]any{"invocation_id": lateInvocation, "callback_id": "cb_late_function", "adapter_inbound_event_id": "cb_late_function", "execution_id": "exec_late_function", "provider_key": "connector.invoke", "provider_run_ref": "exec_late_function", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"message_id": "too_late"}})
-	insertExecutorEvidence(t, s.DB(), "cb_late_function", now)
+	insertExecutorEvidence(t, s, "cb_late_function", now)
 	lateResult.Causation.Source = "adapter_reducer"
 	if _, err := executor.Execute(ctx, "dev", lateResult); err == nil || !strings.Contains(err.Error(), "already terminal") {
 		t.Fatalf("late Function callback was accepted: %v", err)
 	}
 	var lateTerminal int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND correlation_id=? AND kind IN ('function.succeeded','function.failed')`, workID, lateInvocation).Scan(&lateTerminal); err != nil || lateTerminal != 0 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND correlation_id=? AND kind IN ('function.succeeded','function.failed')`, workID, lateInvocation).Scan(&lateTerminal); err != nil || lateTerminal != 0 {
 		t.Fatalf("late Function terminal facts=%d err=%v", lateTerminal, err)
 	}
 
@@ -450,10 +448,10 @@ func taskSpec(name, goal, state string) map[string]any {
 	}
 }
 
-func assertExecutorOutbox(t *testing.T, db *sql.DB, commandID, eventType, bindingKind, handler, version, operation string) {
+func assertExecutorOutbox(t *testing.T, db *store.Store, commandID, eventType, bindingKind, handler, version, operation string) {
 	t.Helper()
 	var gotEvent, payload string
-	if err := db.QueryRow(`SELECT event_type,payload_json FROM outbox_events WHERE command_id=?`, commandID).Scan(&gotEvent, &payload); err != nil {
+	if err := testDBQueryRow(db, `SELECT event_type,payload_json FROM outbox_events WHERE command_id=?`, commandID).Scan(&gotEvent, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if gotEvent != eventType {
@@ -472,7 +470,7 @@ func assertExecutorOutbox(t *testing.T, db *sql.DB, commandID, eventType, bindin
 		t.Fatalf("executor actor=%v", actor)
 	}
 	var journalPayload string
-	if err := db.QueryRow(`SELECT payload_json FROM journal_records WHERE command_id=? AND kind='function.requested'`, commandID).Scan(&journalPayload); err != nil {
+	if err := testDBQueryRow(db, `SELECT payload_json FROM journal_records WHERE command_id=? AND kind='function.requested'`, commandID).Scan(&journalPayload); err != nil {
 		t.Fatal(err)
 	}
 	var journal map[string]any
@@ -484,9 +482,9 @@ func assertExecutorOutbox(t *testing.T, db *sql.DB, commandID, eventType, bindin
 	}
 }
 
-func insertExecutorEvidence(t *testing.T, db *sql.DB, callbackID, now string) {
+func insertExecutorEvidence(t *testing.T, db *store.Store, callbackID, now string) {
 	t.Helper()
-	if _, err := db.Exec(`INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+callbackID, "wks_1", "executor", callbackID, "sha256:"+strings.Repeat("0", 64), `{}`, now); err != nil {
+	if _, err := testDBExec(db, `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, "ain_"+callbackID, "wks_1", "executor", callbackID, "sha256:"+strings.Repeat("0", 64), `{}`, now); err != nil {
 		t.Fatal(err)
 	}
 }

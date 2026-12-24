@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,17 +12,17 @@ import (
 
 func TestSQLiteExecutor_generatesUniqueNumbersAndDerivedRelationSchemas(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	now := "2026-01-01T00:00:00Z"
-	if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 
-	executor := testExecutor(s.DB())
+	executor := testExecutor(s)
 	executor.now = func() time.Time { return time.Date(2026, 1, 1, 1, 2, 3, 0, time.UTC) }
 
 	define := command("cmd_type_1", "idem_type_1", "object_type.define", "object_type", nil, map[string]any{
@@ -42,7 +41,7 @@ func TestSQLiteExecutor_generatesUniqueNumbersAndDerivedRelationSchemas(t *testi
 			t.Fatal(err)
 		}
 		var payload string
-		if err := s.DB().QueryRow(`SELECT payload_json FROM object_instances WHERE id=?`, created.Aggregate.ID).Scan(&payload); err != nil {
+		if err := testDBQueryRow(s, `SELECT payload_json FROM object_instances WHERE id=?`, created.Aggregate.ID).Scan(&payload); err != nil {
 			t.Fatal(err)
 		}
 		var values map[string]any
@@ -64,13 +63,13 @@ func TestSQLiteExecutor_generatesUniqueNumbersAndDerivedRelationSchemas(t *testi
 	}
 	var relationJSON, digest string
 	var schemaVersion int64
-	if err := s.DB().QueryRow(`SELECT relation_schema_json,schema_version FROM object_types WHERE id=?`, typeID).Scan(&relationJSON, &schemaVersion); err != nil {
+	if err := testDBQueryRow(s, `SELECT relation_schema_json,schema_version FROM object_types WHERE id=?`, typeID).Scan(&relationJSON, &schemaVersion); err != nil {
 		t.Fatal(err)
 	}
 	if !json.Valid([]byte(relationJSON)) || relationJSON == `{"links":[]}` {
 		t.Fatalf("relation schema was not derived: %s", relationJSON)
 	}
-	if err := s.DB().QueryRow(`SELECT digest FROM object_type_schema_revisions WHERE object_type_id=? AND schema_version=?`, typeID, schemaVersion).Scan(&digest); err != nil {
+	if err := testDBQueryRow(s, `SELECT digest FROM object_type_schema_revisions WHERE object_type_id=? AND schema_version=?`, typeID, schemaVersion).Scan(&digest); err != nil {
 		t.Fatal(err)
 	}
 	if digest == "" {
@@ -86,13 +85,13 @@ func TestSQLiteExecutor_generatesUniqueNumbersAndDerivedRelationSchemas(t *testi
 
 func TestRetiredObjectTypeTemplateSetIsRejectedBySQLite(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	target := "otp_retired"
-	_, err = testExecutor(s.DB()).Execute(ctx, "dev", command("cmd_retired_template", "idem_retired_template", "object_type.template_set", "object_type", &target, map[string]any{}))
+	_, err = testExecutor(s).Execute(ctx, "dev", command("cmd_retired_template", "idem_retired_template", "object_type.template_set", "object_type", &target, map[string]any{}))
 	var rejected *CommandError
 	if !errors.As(err, &rejected) || rejected.Outcome != "validation_failed" {
 		t.Fatalf("error=%v", err)
@@ -101,17 +100,17 @@ func TestRetiredObjectTypeTemplateSetIsRejectedBySQLite(t *testing.T) {
 
 func TestObjectValuesUpdateRepinsLatestSchemaRevision(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	now := "2026-01-01T00:00:00Z"
-	if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 
-	executor := testExecutor(s.DB())
+	executor := testExecutor(s)
 
 	typeReceipt := execute(t, executor, "dev", command("cmd_schema_pin_type", "idem_schema_pin_type", "object_type.define", "object_type", nil, map[string]any{
 		"key": "notes", "singular": "Note", "plural": "Notes", "field_schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}},
@@ -128,14 +127,14 @@ func TestObjectValuesUpdateRepinsLatestSchemaRevision(t *testing.T) {
 	titleOnly.Preconditions = []Precondition{{AggregateType: "object_instance", AggregateID: objectID, ExpectedVersion: 1}}
 	execute(t, executor, "dev", titleOnly)
 	var pin int64
-	if err := s.DB().QueryRow(`SELECT object_type_schema_version FROM object_instances WHERE id=?`, objectID).Scan(&pin); err != nil || pin != 1 {
+	if err := testDBQueryRow(s, `SELECT object_type_schema_version FROM object_instances WHERE id=?`, objectID).Scan(&pin); err != nil || pin != 1 {
 		t.Fatalf("title-only update pin=%d err=%v", pin, err)
 	}
 
 	replaceValues := command("cmd_schema_pin_values", "idem_schema_pin_values", "object.update", "object_instance", &objectID, map[string]any{"values": map[string]any{"body": "Current"}})
 	replaceValues.Preconditions = []Precondition{{AggregateType: "object_instance", AggregateID: objectID, ExpectedVersion: 2}}
 	execute(t, executor, "dev", replaceValues)
-	if err := s.DB().QueryRow(`SELECT object_type_schema_version FROM object_instances WHERE id=?`, objectID).Scan(&pin); err != nil || pin != 2 {
+	if err := testDBQueryRow(s, `SELECT object_type_schema_version FROM object_instances WHERE id=?`, objectID).Scan(&pin); err != nil || pin != 2 {
 		t.Fatalf("values update pin=%d err=%v", pin, err)
 	}
 }

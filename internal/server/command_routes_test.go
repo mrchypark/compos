@@ -64,7 +64,7 @@ func TestFixedCommandRoutes(t *testing.T) {
 		t.Fatalf("conflict: %d %s", conflict.Code, conflict.Body.String())
 	}
 	var count int
-	if err := db.DB().QueryRow(`SELECT COUNT(*) FROM command_ledger WHERE command_id='cmd_fixed'`).Scan(&count); err != nil || count != 1 {
+	if err := testDBQueryRow(db, `SELECT COUNT(*) FROM command_ledger WHERE command_id='cmd_fixed'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("ledger count=%d err=%v", count, err)
 	}
 }

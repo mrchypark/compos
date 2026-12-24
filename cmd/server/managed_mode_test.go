@@ -39,8 +39,8 @@ func TestManagedIntentDoesNotCreateSQLite(t *testing.T) {
 			if ctx.Err() != nil || err == nil || !strings.Contains(string(output), tc.expected) {
 				t.Fatalf("error=%v context=%v output=%s", err, ctx.Err(), output)
 			}
-			if _, err := os.Stat(filepath.Join(cmd.Dir, "compos.sqlite")); !os.IsNotExist(err) {
-				t.Fatalf("unexpected SQLite fallback: %v", err)
+			if _, err := os.Stat(filepath.Join(cmd.Dir, "compos-data")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected local fallback: %v", err)
 			}
 		})
 	}

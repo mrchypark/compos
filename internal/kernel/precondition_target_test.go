@@ -2,7 +2,6 @@ package kernel
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/store"
@@ -41,11 +40,11 @@ func TestObjectUpdateRequiresTargetPrecondition(t *testing.T) {
 				s = openRhizaKernelStore(t, ctx, "target-precondition")
 			} else {
 				var err error
-				s, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "test.sqlite")})
+				s, err = store.OpenLocalRhiza(ctx, t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err = s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
+				if _, err = testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
 					t.Fatal(err)
 				}
 			}

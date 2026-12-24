@@ -78,11 +78,11 @@ func TestTaskRunProjectionAndSubmissionCompletion(t *testing.T) {
 		t.Fatalf("submitted work remained in human inbox: status=%d body=%s", inbox.Code, inbox.Body.String())
 	}
 	var invocationID string
-	if err := handler.store.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND command_id='cmd_taskrun_invoke' AND kind='function.requested'`, workID).Scan(&invocationID); err != nil {
+	if err := testDBQueryRow(handler.store, `SELECT correlation_id FROM journal_records WHERE stream_id=? AND command_id='cmd_taskrun_invoke' AND kind='function.requested'`, workID).Scan(&invocationID); err != nil {
 		t.Fatal(err)
 	}
 	result, _ := json.Marshal(map[string]any{"invocation_id": invocationID, "callback_id": "cb_taskrun", "adapter_inbound_event_id": "cb_taskrun", "execution_id": "exec_taskrun", "provider_key": "research.answer", "provider_run_ref": "exec_taskrun", "handler_version": "1", "attempt_count": 1, "runtime_status": "succeeded", "output": map[string]any{"answer": "Because."}})
-	if _, err := handler.store.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_taskrun','wks_1','executor','cb_taskrun',?,?,'appended','2026-01-01T00:00:00Z')`, "sha256:"+strings.Repeat("0", 64), `{}`); err != nil {
+	if _, err := testDBExec(handler.store, `INSERT INTO adapter_inbound_events VALUES('ain_taskrun','wks_1','executor','cb_taskrun',?,?,'appended','2026-01-01T00:00:00Z')`, "sha256:"+strings.Repeat("0", 64), `{}`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := handler.kernel.Execute(context.Background(), "dev", kernel.Command{CommandID: "cmd_taskrun_result", IdempotencyKey: "executor:cb_taskrun", WorkspaceID: "wks_1", CommandType: "function.record_result", Target: kernel.Target{AggregateType: "work_stream", AggregateID: &workID}, Preconditions: []kernel.Precondition{}, Payload: result, Causation: kernel.Causation{Source: "adapter_reducer"}}); err == nil || !strings.Contains(err.Error(), "already terminal") {

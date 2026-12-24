@@ -65,7 +65,7 @@ func TestObjectRelationReadsHonorDirectionDefinitionAndWorkspace(t *testing.T) {
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing object status=%d body=%s", missing.Code, missing.Body.String())
 	}
-	if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('wks_other','other','Other',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
+	if _, err := testDBExec(db, `INSERT INTO workspaces VALUES('wks_other','other','Other',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	crossWorkspace := authRequest(t, handler, http.MethodGet, "/api/v1/workspaces/wks_other/objects/"+quote.Aggregate.ID+"/relations", token, nil)

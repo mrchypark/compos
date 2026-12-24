@@ -9,7 +9,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-func TestEmbeddedRhizaRejectsInteractiveTransactions(t *testing.T) {
+func TestEmbeddedRhizaInitializesEmptyWorkspaceTable(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenRhiza(ctx, rhiza.Config{ClusterID: "compos-test", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -17,10 +17,6 @@ func TestEmbeddedRhizaRejectsInteractiveTransactions(t *testing.T) {
 	}
 	defer s.Close()
 
-	err = s.Transact(ctx, "workspace-test", func(Tx) error { return nil })
-	if !errors.Is(err, ErrInteractiveTransactionUnsupported) {
-		t.Fatalf("error=%v", err)
-	}
 	var count int
 	if err := s.ReadRow(ctx, ReadLinearizable, `SELECT COUNT(*) FROM workspaces`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("workspace count=%d err=%v", count, err)

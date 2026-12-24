@@ -40,11 +40,15 @@ func nativeDirect(t *testing.T, root string) {
 
 func TestStorageSelection(t *testing.T) {
 	clearStorageEnv(t)
-	for _, explicit := range []bool{false, true} {
-		if c, m, err := storageConfig(explicit); err != nil || m || c != nil {
-			t.Fatalf("SQLite: %v", err)
-		}
+	if c, m, err := storageConfig(); err != nil || m || c != nil {
+		t.Fatalf("default local rhiza: %v", err)
 	}
+	t.Run("retired COMPOS_SQLITE_PATH", func(t *testing.T) {
+		t.Setenv("COMPOS_SQLITE_PATH", "compos.sqlite")
+		if _, _, err := storageConfig(); err == nil || !strings.Contains(err.Error(), "retired") {
+			t.Fatalf("expected retired error, got %v", err)
+		}
+	})
 	t.Setenv("RHIZA_CLUSTER_UID", "uid")
 	t.Setenv("RHIZA_CLUSTER_NAME", "compos")
 	t.Setenv(managedApproval, "true")
@@ -52,11 +56,8 @@ func TestStorageSelection(t *testing.T) {
 		if mode == "managed" {
 			t.Setenv("RHIZA_APP_MODE", mode)
 		}
-		if c, m, err := storageConfig(false); err != nil || !m || c != nil {
+		if c, m, err := storageConfig(); err != nil || !m || c != nil {
 			t.Fatalf("%s: %v", mode, err)
-		}
-		if _, _, err := storageConfig(true); err == nil {
-			t.Fatal("accepted SQLite")
 		}
 	}
 	for _, setting := range []string{
@@ -82,7 +83,7 @@ func TestStorageSelection(t *testing.T) {
 		t.Run(setting, func(t *testing.T) {
 			key, value, _ := strings.Cut(setting, "=")
 			t.Setenv(key, value)
-			if _, _, err := storageConfig(false); err == nil {
+			if _, _, err := storageConfig(); err == nil {
 				t.Errorf("accepted %s", setting)
 			}
 		})
@@ -91,9 +92,6 @@ func TestStorageSelection(t *testing.T) {
 
 func TestNativeDirectRejectsMixedSettings(t *testing.T) {
 	nativeDirect(t, t.TempDir())
-	if _, _, err := storageConfig(true); err == nil {
-		t.Fatal("accepted SQLite")
-	}
 	for _, setting := range []string{
 		"RHIZA_MEMBERS=[]",
 		"COMPOS_RHIZA_LOCAL=true",
@@ -108,7 +106,7 @@ func TestNativeDirectRejectsMixedSettings(t *testing.T) {
 		t.Run(setting, func(t *testing.T) {
 			key, value, _ := strings.Cut(setting, "=")
 			t.Setenv(key, value)
-			if _, _, err := storageConfig(false); err == nil {
+			if _, _, err := storageConfig(); err == nil {
 				t.Errorf("accepted %s", setting)
 			}
 		})
@@ -126,7 +124,7 @@ func TestNativeDirectLocal(t *testing.T) {
 			} else {
 				t.Setenv("RHIZA_OBJSTORE_DURABILITY", d)
 			}
-			c, m, err := storageConfig(false)
+			c, m, err := storageConfig()
 			if err != nil || m || c == nil || !c.Local || string(c.ObjStoreDurability) != want {
 				t.Fatalf("expected Local %s: %v", want, err)
 			}
@@ -204,7 +202,7 @@ func TestLocalDoesNotConvertExistingVoter(t *testing.T) {
 func TestNativeMembership(t *testing.T) {
 	nativeDirect(t, t.TempDir())
 	t.Setenv("RHIZA_CLUSTER_MEMBERS", `[{"node_id":"n1","peer_url":"quic://a:9000"},{"node_id":"n2","peer_url":"quic://b:9000"},{"node_id":"n3","peer_url":"quic://c:9000"}]`)
-	c, m, err := storageConfig(false)
+	c, m, err := storageConfig()
 	if err != nil || m || c == nil || len(c.Members) != 3 || c.ObjStoreDurability != "async" {
 		t.Fatalf("expected direct HA with async: %v", err)
 	}
@@ -214,14 +212,14 @@ func TestNativePVCConflicts(t *testing.T) {
 	clearStorageEnv(t)
 	t.Setenv("RHIZA_APP_MODE", "direct")
 	t.Setenv("RHIZA_PVC_CONFIG", " ")
-	if _, _, err := storageConfig(false); err == nil || !strings.Contains(err.Error(), "empty RHIZA_PVC_CONFIG") {
+	if _, _, err := storageConfig(); err == nil || !strings.Contains(err.Error(), "empty RHIZA_PVC_CONFIG") {
 		t.Fatalf("empty PVC: %v", err)
 	}
 	t.Setenv("RHIZA_PVC_CONFIG", "not-read.json")
 	for _, key := range []string{"RHIZA_DATA_DIR", "RHIZA_LOCAL", "RHIZA_CLUSTER_MEMBERS", "RHIZA_OBJSTORE_DURABILITY", "RHIZA_PEER_TOKEN"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, "test")
-			if _, _, err := storageConfig(false); err == nil || !strings.Contains(err.Error(), "conflicts with "+key) {
+			if _, _, err := storageConfig(); err == nil || !strings.Contains(err.Error(), "conflicts with "+key) {
 				t.Fatalf("mixed PVC: %v", err)
 			}
 		})
@@ -233,13 +231,13 @@ func TestManagedGenerationGuard(t *testing.T) {
 	const key = "RHIZA_GENERATION_GUARD"
 	t.Setenv("RHIZA_CLUSTER_UID", "uid")
 	t.Setenv(key, "async-v1")
-	if _, _, err := storageConfig(false); err == nil {
+	if _, _, err := storageConfig(); err == nil {
 		t.Fatal("guard bypassed approval")
 	}
 	t.Setenv(managedApproval, "true")
 	for _, version := range []string{"async-v1", "before-ack-v1", "", "invalid"} {
 		t.Setenv(key, version)
-		cfg, managed, err := storageConfig(false)
+		cfg, managed, err := storageConfig()
 		want := version == "async-v1" || version == "before-ack-v1"
 		if cfg != nil || managed != want || (err == nil) != want || os.Getenv(key) != version {
 			t.Errorf("%q managed=%v err=%v", version, managed, err)
@@ -247,7 +245,7 @@ func TestManagedGenerationGuard(t *testing.T) {
 	}
 	nativeDirect(t, t.TempDir())
 	t.Setenv(key, "async-v1")
-	if _, _, err := storageConfig(false); err == nil {
+	if _, _, err := storageConfig(); err == nil {
 		t.Fatal("direct accepted generation guard")
 	}
 }

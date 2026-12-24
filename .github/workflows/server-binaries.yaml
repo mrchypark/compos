@@ -89,10 +89,10 @@ jobs:
           $exe = (Resolve-Path "extracted/$binary").Path
           $root = (Resolve-Path smoke).Path
           $url = "http://127.0.0.1:$port"
-          foreach ($backend in 'sqlite', 'rhiza') {
+          foreach ($backend in 'local', 'rhiza') {
             $storage = @{}
-            if ($backend -eq 'sqlite') {
-              $storage.COMPOS_SQLITE_PATH = "$root/compos.sqlite"
+            if ($backend -eq 'local') {
+              $storage.COMPOS_DATA_DIR = "$root/local"
             } else {
               $storage.RHIZA_APP_MODE = 'direct'
               $storage.RHIZA_LOCAL = 'true'

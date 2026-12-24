@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/server"
@@ -17,7 +16,7 @@ import (
 
 func BenchmarkServerWorkload(b *testing.B) {
 	ctx := context.Background()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(b.TempDir(), "bench.sqlite")})
+	db, err := store.OpenLocalRhiza(ctx, b.TempDir())
 	if err != nil {
 		b.Fatal(err)
 	}

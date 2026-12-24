@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,16 +14,16 @@ import (
 
 func TestExecutorUnknownStaysPendingAndNeverResubmits(t *testing.T) {
 	ctx := context.Background()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
+	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	now := "2026-01-01T00:00:00Z"
-	if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('w','w','W',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(db, `INSERT INTO workspaces VALUES('w','w','W',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('a','w','executor','cb','sha256:v2:x','{}','appended',?)`, now); err != nil {
+	if _, err := testDBExec(db, `INSERT INTO adapter_inbound_events VALUES('a','w','executor','cb','sha256:v2:x','{}','appended',?)`, now); err != nil {
 		t.Fatal(err)
 	}
 	h := newTestServer(db)
@@ -48,7 +47,7 @@ func TestExecutorUnknownStaysPendingAndNeverResubmits(t *testing.T) {
 		}
 	}
 	var state string
-	if err := db.DB().QueryRow(`SELECT status FROM adapter_inbound_events WHERE id='a'`).Scan(&state); err != nil || state != "appended" || calls != 1 {
+	if err := testDBQueryRow(db, `SELECT status FROM adapter_inbound_events WHERE id='a'`).Scan(&state); err != nil || state != "appended" || calls != 1 {
 		t.Fatalf("state=%s calls=%d err=%v", state, calls, err)
 	}
 }
@@ -68,14 +67,14 @@ func TestUncertainCommandOutcomesAreNotDefinitiveRejections(t *testing.T) {
 
 func TestExecutorPendingFairScan(t *testing.T) {
 	ctx := t.Context()
-	db, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
+	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	now := "2026-01-01T00:00:00Z"
 	for _, w := range []string{"a", "b"} {
-		if _, err := db.DB().Exec("INSERT INTO workspaces VALUES(?,?,?,1,?,?)", w, w, w, now, now); err != nil {
+		if _, err := testDBExec(db, "INSERT INTO workspaces VALUES(?,?,?,1,?,?)", w, w, w, now, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,7 +85,7 @@ func TestExecutorPendingFairScan(t *testing.T) {
 			w = "b"
 		}
 		payload := canonical(executorCallback{CallbackID: id, WorkspaceID: w, ExecutionRequestID: id})
-		if _, err := db.DB().Exec("INSERT INTO adapter_inbound_events VALUES(?,?,'executor',?,'sha256:v2:x',?,'appended',?)", id, w, id, payload, now); err != nil {
+		if _, err := testDBExec(db, "INSERT INTO adapter_inbound_events VALUES(?,?,'executor',?,'sha256:v2:x',?,'appended',?)", id, w, id, payload, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -104,7 +103,7 @@ func TestExecutorPendingFairScan(t *testing.T) {
 		}
 	}
 	var remaining int
-	if err := db.DB().QueryRow("SELECT count(*) FROM adapter_inbound_events WHERE status='appended'").Scan(&remaining); err != nil || remaining != 101 {
+	if err := testDBQueryRow(db, "SELECT count(*) FROM adapter_inbound_events WHERE status='appended'").Scan(&remaining); err != nil || remaining != 101 {
 		t.Fatalf("pending=%d err=%v", remaining, err)
 	}
 }

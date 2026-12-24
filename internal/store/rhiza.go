@@ -19,6 +19,20 @@ import (
 	"github.com/mrchypark/rhiza/pkg/network"
 )
 
+// OpenLocalRhiza starts a single-node embedded Rhiza Local store in dataDir.
+func OpenLocalRhiza(ctx context.Context, dataDir string) (*Store, error) {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil, errors.New("rhiza data directory is required")
+	}
+	return OpenRhiza(ctx, rhiza.Config{
+		Local:              true,
+		DataDir:            dataDir,
+		ClusterID:          "compos-local",
+		NodeID:             "node-1",
+		ObjStoreDurability: rhiza.ObjectStoreDurabilityAsync,
+	})
+}
+
 // OpenRhiza starts an embedded Rhiza SQL node. No public database listener is opened.
 func OpenRhiza(ctx context.Context, config rhiza.Config) (*Store, error) {
 	cluster, err := rhiza.Open(ctx, config)

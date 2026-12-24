@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ func TestReactiveRuleCannotForceObjectMove(t *testing.T) {
 			var db *store.Store
 			var err error
 			if backend == "sqlite" {
-				db, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "reactive.sqlite")})
+				db, err = store.OpenLocalRhiza(ctx, t.TempDir())
 			} else {
 				db, err = store.OpenRhiza(ctx, rhiza.Config{ClusterID: "reactive-force", NodeID: "n1", DataDir: t.TempDir()})
 			}
@@ -168,11 +167,11 @@ func TestReactiveRuleEmitsOneKernelCommandAndRecoversByEvaluation(t *testing.T) 
 		"idempotency": map[string]any{}, "limits": map[string]any{"max_recursion_depth": 1, "max_emits_per_minute": 10, "max_emits_per_hour": 100, "max_pending_dispatches": 10, "failure_threshold": 3},
 	})
 	var revisionID string
-	if err := s.DB().QueryRow(`SELECT id FROM reactive_rule_revisions WHERE rule_id=?`, rule.Aggregate.ID).Scan(&revisionID); err != nil {
+	if err := testDBQueryRow(s, `SELECT id FROM reactive_rule_revisions WHERE rule_id=?`, rule.Aggregate.ID).Scan(&revisionID); err != nil {
 		t.Fatal(err)
 	}
 	var cursor int64
-	if err := s.DB().QueryRow(`SELECT MAX(projection_sequence) FROM projection_events WHERE workspace_id='wks_1'`).Scan(&cursor); err != nil {
+	if err := testDBQueryRow(s, `SELECT MAX(projection_sequence) FROM projection_events WHERE workspace_id='wks_1'`).Scan(&cursor); err != nil {
 		t.Fatal(err)
 	}
 	ruleID := rule.Aggregate.ID
@@ -197,8 +196,8 @@ func TestReactiveRuleEmitsOneKernelCommandAndRecoversByEvaluation(t *testing.T) 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var objects, applied int
-		_ = s.DB().QueryRow(`SELECT COUNT(*) FROM object_instances i JOIN object_types t ON t.id=i.object_type_id WHERE i.workspace_id='wks_1' AND t.key='notes'`).Scan(&objects)
-		_ = s.DB().QueryRow(`SELECT COUNT(*) FROM reactive_rule_evaluations WHERE rule_revision_id=? AND predicate_result='matched' AND dispatch_status='applied'`, revisionID).Scan(&applied)
+		_ = testDBQueryRow(s, `SELECT COUNT(*) FROM object_instances i JOIN object_types t ON t.id=i.object_type_id WHERE i.workspace_id='wks_1' AND t.key='notes'`).Scan(&objects)
+		_ = testDBQueryRow(s, `SELECT COUNT(*) FROM reactive_rule_evaluations WHERE rule_revision_id=? AND predicate_result='matched' AND dispatch_status='applied'`, revisionID).Scan(&applied)
 		if objects == 2 && applied == 1 {
 			break
 		}
@@ -208,41 +207,41 @@ func TestReactiveRuleEmitsOneKernelCommandAndRecoversByEvaluation(t *testing.T) 
 		time.Sleep(10 * time.Millisecond)
 	}
 	var dispatch, commandID string
-	if err := s.DB().QueryRow(`SELECT dispatch_status,emitted_command_id FROM reactive_rule_evaluations WHERE rule_revision_id=? AND predicate_result='matched'`, revisionID).Scan(&dispatch, &commandID); err != nil || dispatch != "applied" || commandID == "" {
+	if err := testDBQueryRow(s, `SELECT dispatch_status,emitted_command_id FROM reactive_rule_evaluations WHERE rule_revision_id=? AND predicate_result='matched'`, revisionID).Scan(&dispatch, &commandID); err != nil || dispatch != "applied" || commandID == "" {
 		t.Fatalf("dispatch=%s command=%s err=%v", dispatch, commandID, err)
 	}
 	var requestedActor, effectiveActor, causation string
-	if err := s.DB().QueryRow(`SELECT requested_actor_json,effective_actor_json,causation_json FROM command_ledger WHERE command_id=?`, commandID).Scan(&requestedActor, &effectiveActor, &causation); err != nil || requestedActor != `{"type":"automation","id":"auto-followup"}` || effectiveActor != requestedActor || !strings.Contains(causation, `"source":"automation"`) {
+	if err := testDBQueryRow(s, `SELECT requested_actor_json,effective_actor_json,causation_json FROM command_ledger WHERE command_id=?`, commandID).Scan(&requestedActor, &effectiveActor, &causation); err != nil || requestedActor != `{"type":"automation","id":"auto-followup"}` || effectiveActor != requestedActor || !strings.Contains(causation, `"source":"automation"`) {
 		t.Fatalf("requested=%s effective=%s causation=%s err=%v", requestedActor, effectiveActor, causation, err)
 	}
 	var followups int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM object_instances WHERE workspace_id='wks_1' AND title='Follow-up'`).Scan(&followups); err != nil || followups != 1 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM object_instances WHERE workspace_id='wks_1' AND title='Follow-up'`).Scan(&followups); err != nil || followups != 1 {
 		t.Fatalf("followups=%d err=%v", followups, err)
 	}
-	if _, err := s.DB().Exec(`UPDATE reactive_rule_evaluations SET dispatch_status='pending',dispatch_attempt_count=0 WHERE rule_revision_id=? AND predicate_result='matched'`, revisionID); err != nil {
+	if _, err := testDBExec(s, `UPDATE reactive_rule_evaluations SET dispatch_status='pending',dispatch_attempt_count=0 WHERE rule_revision_id=? AND predicate_result='matched'`, revisionID); err != nil {
 		t.Fatal(err)
 	}
 	if err := handler.dispatchReactiveRules(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().QueryRow(`SELECT dispatch_status FROM reactive_rule_evaluations WHERE rule_revision_id=? AND predicate_result='matched'`, revisionID).Scan(&dispatch); err != nil || dispatch != "applied" {
+	if err := testDBQueryRow(s, `SELECT dispatch_status FROM reactive_rule_evaluations WHERE rule_revision_id=? AND predicate_result='matched'`, revisionID).Scan(&dispatch); err != nil || dispatch != "applied" {
 		t.Fatalf("duplicate dispatch=%s err=%v", dispatch, err)
 	}
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM object_instances WHERE workspace_id='wks_1' AND title='Follow-up'`).Scan(&followups); err != nil || followups != 1 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM object_instances WHERE workspace_id='wks_1' AND title='Follow-up'`).Scan(&followups); err != nil || followups != 1 {
 		t.Fatalf("recovered followups=%d err=%v", followups, err)
 	}
-	if _, err := s.DB().Exec(`UPDATE reactive_rule_evaluations SET dispatch_status='rejected',dispatch_attempt_count=3 WHERE rule_revision_id=?`, revisionID); err != nil {
+	if _, err := testDBExec(s, `UPDATE reactive_rule_evaluations SET dispatch_status='rejected',dispatch_attempt_count=3 WHERE rule_revision_id=?`, revisionID); err != nil {
 		t.Fatal(err)
 	}
 	if err := handler.openAutomationCircuitIfThreshold(ctx, "wks_1", ruleID, revisionID, 3); err != nil {
 		t.Fatal(err)
 	}
 	var status, circuit string
-	if err := s.DB().QueryRow(`SELECT status,circuit_breaker_status FROM reactive_rules WHERE id=?`, ruleID).Scan(&status, &circuit); err != nil || status != "disabled" || circuit != "open" {
+	if err := testDBQueryRow(s, `SELECT status,circuit_breaker_status FROM reactive_rules WHERE id=?`, ruleID).Scan(&status, &circuit); err != nil || status != "disabled" || circuit != "open" {
 		t.Fatalf("status=%s circuit=%s err=%v", status, circuit, err)
 	}
 	var disabledEvents int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM activities WHERE workspace_id='wks_1' AND event_type='reactive_rule.disabled'`).Scan(&disabledEvents); err != nil || disabledEvents != 1 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM activities WHERE workspace_id='wks_1' AND event_type='reactive_rule.disabled'`).Scan(&disabledEvents); err != nil || disabledEvents != 1 {
 		t.Fatalf("disabled events=%d err=%v", disabledEvents, err)
 	}
 }
@@ -257,10 +256,10 @@ func TestProjectionEventsAndReactiveRulesKeepMultiEffectParentEventsPaired(t *te
 	}
 	sequence := *seed.ProjectionSequence
 	now := "2026-01-01T00:00:00Z"
-	if _, err := s.DB().Exec(`INSERT INTO activities VALUES(?,?,?,?,?,?,?,?)`, "act_multi_relation", "wks_1", "cmd_multi_parent", "object_relation", "rel_multi", "relation.linked", `{ "id":"rel_multi" }`, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO activities VALUES(?,?,?,?,?,?,?,?)`, "act_multi_relation", "wks_1", "cmd_multi_parent", "object_relation", "rel_multi", "relation.linked", `{ "id":"rel_multi" }`, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB().Exec(`INSERT INTO projection_events(id,workspace_id,command_id,projection_sequence,aggregate_type,aggregate_id,aggregate_version,payload_hash,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, "prj_multi_relation", "wks_1", "cmd_multi_parent", sequence+1, "object_relation", "rel_multi", 1, "sha256:multi", `{ "id":"rel_multi" }`, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO projection_events(id,workspace_id,command_id,projection_sequence,aggregate_type,aggregate_id,aggregate_version,payload_hash,payload_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, "prj_multi_relation", "wks_1", "cmd_multi_parent", sequence+1, "object_relation", "rel_multi", 1, "sha256:multi", `{ "id":"rel_multi" }`, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -288,10 +287,10 @@ func TestProjectionEventsAndReactiveRulesKeepMultiEffectParentEventsPaired(t *te
 		t.Fatalf("projection pages were not uniquely paired: first=%#v second=%#v", first, second)
 	}
 
-	if _, err := s.DB().Exec(`INSERT INTO reactive_rules(id,workspace_id,automation_id,rule_key,name,status,current_revision_id,version,activation_event_cursor,circuit_breaker_status,created_at,updated_at,created_by_principal_id,updated_by_principal_id) VALUES(?,?,?,?,?,'active',?,1,?,'closed',?,?,?,?)`, "rule_multi", "wks_1", "auto_multi", "multi", "multi", "revision_multi", strconv.FormatInt(sequence-1, 10), now, now, "dev", "dev"); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO reactive_rules(id,workspace_id,automation_id,rule_key,name,status,current_revision_id,version,activation_event_cursor,circuit_breaker_status,created_at,updated_at,created_by_principal_id,updated_by_principal_id) VALUES(?,?,?,?,?,'active',?,1,?,'closed',?,?,?,?)`, "rule_multi", "wks_1", "auto_multi", "multi", "multi", "revision_multi", strconv.FormatInt(sequence-1, 10), now, now, "dev", "dev"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB().Exec(`INSERT INTO reactive_rule_revisions(id,workspace_id,rule_id,automation_id,definition_schema_version,definition_hash,requested_actor_json,trigger_json,predicates_json,action_json,idempotency_json,limits_json,created_at,created_by_principal_id) VALUES(?,?,?,?,1,?,'{}',?,'{}','{}','{}',?,?,'dev')`, "revision_multi", "wks_1", "rule_multi", "auto_multi", "sha256:multi", `{"source":"kernel_canonical_event","event_type":"object.created"}`, `{"max_recursion_depth":1}`, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO reactive_rule_revisions(id,workspace_id,rule_id,automation_id,definition_schema_version,definition_hash,requested_actor_json,trigger_json,predicates_json,action_json,idempotency_json,limits_json,created_at,created_by_principal_id) VALUES(?,?,?,?,1,?,'{}',?,'{}','{}','{}',?,?,'dev')`, "revision_multi", "wks_1", "rule_multi", "auto_multi", "sha256:multi", `{"source":"kernel_canonical_event","event_type":"object.created"}`, `{"max_recursion_depth":1}`, now); err != nil {
 		t.Fatal(err)
 	}
 	candidates, err := handler.reactiveRuleCandidates(ctx)

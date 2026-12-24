@@ -3,7 +3,6 @@ package kernel
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -19,7 +18,7 @@ func TestWorkOpenValidatesBindingContextRoots(t *testing.T) {
 				s = openRhizaKernelStore(t, ctx, "work-context-roots")
 			} else {
 				var err error
-				s, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "compos.sqlite")})
+				s, err = store.OpenLocalRhiza(ctx, t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -34,7 +33,7 @@ func TestWorkOpenValidatesBindingContextRoots(t *testing.T) {
 			if rhizaStore {
 				e = testStoreExecutor(s)
 			} else {
-				e = testExecutor(s.DB())
+				e = testExecutor(s)
 			}
 			e.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 

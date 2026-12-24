@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/kernel"
@@ -55,7 +54,7 @@ func TestWorkspaceNotSubmittedRetainsEarlierRecoveryWarning(t *testing.T) {
 }
 
 func TestRecoveryEndpointDoesNotTreatUnavailableAsNoEffect(t *testing.T) {
-	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "db.sqlite")})
+	db, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

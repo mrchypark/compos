@@ -13,9 +13,12 @@ import (
 
 const managedApproval = "COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA"
 
-// SQLite is the default only when no Rhiza configuration is present.
+// Local embedded Rhiza is the default when no Rhiza configuration is present.
 // Leave peer identities, PVC files and provider settings to the SDK.
-func storageConfig(sqlite bool) (*rhiza.Config, bool, error) {
+func storageConfig() (*rhiza.Config, bool, error) {
+	if _, retired := os.LookupEnv("COMPOS_SQLITE_PATH"); retired {
+		return nil, false, errors.New("COMPOS_SQLITE_PATH is retired; use COMPOS_DATA_DIR or official RHIZA_* settings")
+	}
 	mode, explicit := os.LookupEnv("RHIZA_APP_MODE")
 	uid, identity := os.LookupEnv("RHIZA_CLUSTER_UID")
 	approval, approved := os.LookupEnv(managedApproval)
@@ -70,9 +73,6 @@ func storageConfig(sqlite bool) (*rhiza.Config, bool, error) {
 		}
 	default:
 		return nil, false, errors.New("missing or invalid RHIZA_APP_MODE: expected direct or managed")
-	}
-	if sqlite {
-		return nil, false, errors.New("Rhiza conflicts with explicit SQLite configuration")
 	}
 	if mode == "direct" && !pvc {
 		if strings.TrimSpace(os.Getenv("RHIZA_DATA_DIR")) == "" {

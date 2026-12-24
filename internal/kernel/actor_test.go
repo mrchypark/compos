@@ -2,20 +2,26 @@ package kernel
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/store"
 )
 
-func testExecutor(db *sql.DB) *Executor {
-	return NewExecutor(db)
+func testExecutor(s *store.Store) *Executor {
+	return NewStoreExecutor(s)
 }
 
 func testStoreExecutor(s *store.Store) *Executor {
 	return NewStoreExecutor(s)
+}
+
+func testDBExec(s *store.Store, query string, args ...any) (any, error) {
+	return nil, s.Exec(context.Background(), newID("test"), query, args...)
+}
+
+func testDBQueryRow(s *store.Store, query string, args ...any) store.Row {
+	return s.ReadRow(context.Background(), store.ReadLinearizable, query, args...)
 }
 
 func TestResolveActorAttributesRequestedActor(t *testing.T) {
@@ -51,12 +57,12 @@ func TestResolveActorAttributesRequestedActor(t *testing.T) {
 
 func TestExecuteRecordsRequestedActorWithoutPrincipalMatching(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "actor.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	executor := testStoreExecutor(s)

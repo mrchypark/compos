@@ -12,17 +12,29 @@ import (
 )
 
 func (e *Executor) ensureWorkOpenRhiza(ctx context.Context, workspace, stream string, statements *[]rhiza.SQLStatement) error {
-	rows, err := e.store.ReadRows(ctx, store.ReadLinearizable, `SELECT id FROM journal_records WHERE workspace_id=? AND stream_id=?`, workspace, stream)
+	rows, err := e.store.ReadRows(ctx, store.ReadLinearizable, `SELECT kind FROM journal_records WHERE workspace_id=? AND stream_id=?`, workspace, stream)
 	if err != nil {
 		return err
 	}
 	count := int64(0)
+	terminal := false
 	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if kind == "work.satisfied" || kind == "work.cancelled" {
+			terminal = true
+		}
 		count++
 	}
 	_ = rows.Close()
 	if count == 0 {
 		return reject("precondition_failed", "work stream does not exist")
+	}
+	if terminal {
+		return reject("precondition_failed", "work stream is already terminal")
 	}
 	zero := int64(0)
 	*statements = append(*statements,

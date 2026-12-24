@@ -2,7 +2,6 @@ package kernel
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,17 +10,17 @@ import (
 
 func TestDomainEventValidation(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "semantic.sqlite")})
+	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	now := "2026-01-01T00:00:00Z"
-	if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
 
-	executor := testExecutor(s.DB())
+	executor := testExecutor(s)
 	executor.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 
 	event := execute(t, executor, "dev", command("cmd_event", "idem_event", "spec.publish", "spec_revision", nil, map[string]any{
@@ -44,7 +43,7 @@ func TestRetiredKnowledgeCommandsRejectedByBothStores(t *testing.T) {
 			if backend == "rhiza" {
 				s = openRhizaKernelStore(t, ctx, "retired-knowledge")
 			} else {
-				s, err = store.Open(ctx, store.Options{Path: filepath.Join(t.TempDir(), "retired.sqlite")})
+				s, err = store.OpenLocalRhiza(ctx, t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -62,7 +61,7 @@ func TestRetiredKnowledgeCommandsRejectedByBothStores(t *testing.T) {
 			// Ontology publication and Task references remain independent of Knowledge.
 			if backend == "sqlite" {
 				now := "2026-01-01T00:00:00Z"
-				if _, err := s.DB().Exec(`INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
+				if _, err := testDBExec(s, `INSERT INTO workspaces VALUES('wks_1','one','One',1,?,?)`, now, now); err != nil {
 					t.Fatal(err)
 				}
 

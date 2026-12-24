@@ -152,49 +152,7 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	principal := principal(r)
 	payload, _ := json.Marshal(body)
 	hash := sha(payload)
-	var response any
-	created := false
-	var err error
-	if s.store.Kind() == "rhiza" {
-		response, created, err = createWorkspaceRhiza(r.Context(), s.store, principal, body.Name, body.Key, body.IdempotencyKey, string(payload), hash)
-	} else {
-		err = s.store.Transact(r.Context(), "workspace:"+principal+":"+body.IdempotencyKey, func(tx store.Tx) error {
-			var storedHash, result string
-			err := tx.QueryRow(`SELECT request_hash,result_json FROM workspace_creation_requests WHERE principal_id=? AND idempotency_key=?`, principal, body.IdempotencyKey).Scan(&storedHash, &result)
-			if err == nil {
-				if storedHash != hash {
-					return errors.New("idempotency conflict")
-				}
-				return json.Unmarshal([]byte(result), &response)
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			var existingID string
-			if err = tx.QueryRow(`SELECT id FROM workspaces WHERE key=?`, body.Key).Scan(&existingID); err == nil {
-				return errors.New("workspace key conflict")
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			id := "wks_" + uuid.NewString()
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			if _, err = tx.Exec(`INSERT INTO workspaces VALUES(?,?,?,1,?,?)`, id, body.Key, body.Name, now, now); err != nil {
-				if strings.Contains(err.Error(), "workspaces.key") {
-					return errors.New("workspace key conflict")
-				}
-				return err
-			}
-			response = map[string]any{"data": map[string]any{
-				"id": id, "workspace_id": id, "key": body.Key, "name": body.Name, "version": 1,
-				"creator_principal_id": principal,
-				"created_at":           now, "created": true, "status": "created",
-			}}
-			resultJSON, _ := json.Marshal(response)
-			_, err = tx.Exec(`INSERT INTO workspace_creation_requests VALUES(?,?,?,?,?,?,?)`, principal, body.IdempotencyKey, hash, string(payload), string(resultJSON), id, now)
-			created = err == nil
-			return err
-		})
-	}
+	response, created, err := createWorkspaceRhiza(r.Context(), s.store, principal, body.Name, body.Key, body.IdempotencyKey, string(payload), hash)
 	if err != nil {
 		workspaceError(w, err)
 		return
@@ -866,29 +824,7 @@ func (s *Server) appendAdapterEvent(w http.ResponseWriter, r *http.Request) {
 	payload := canonical(body.Payload)
 	payloadHash := sha([]byte(payload))
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	created := false
-	var err error
-	if s.store.Kind() == "rhiza" {
-		id, now, created, err = s.appendAdapterEventRhiza(r.Context(), id, r.PathValue("workspace_id"), body.AdapterID, body.InboundEventID, payloadHash, payload, now)
-	} else {
-		err = s.store.Transact(r.Context(), "adapter-inbound:"+r.PathValue("workspace_id")+":"+body.AdapterID+":"+body.InboundEventID+":"+payloadHash, func(tx store.Tx) error {
-			var existingID, existingHash, receivedAt string
-			err := tx.QueryRow(`SELECT id,payload_hash,received_at FROM adapter_inbound_events WHERE workspace_id=? AND adapter_id=? AND inbound_event_id=?`, r.PathValue("workspace_id"), body.AdapterID, body.InboundEventID).Scan(&existingID, &existingHash, &receivedAt)
-			if err == nil {
-				if existingHash != payloadHash {
-					return errors.New("adapter event idempotency conflict")
-				}
-				id, now = existingID, receivedAt
-				return nil
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			_, err = tx.Exec(`INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, id, r.PathValue("workspace_id"), body.AdapterID, body.InboundEventID, payloadHash, payload, now)
-			created = err == nil
-			return err
-		})
-	}
+	id, now, created, err := s.appendAdapterEventRhiza(r.Context(), id, r.PathValue("workspace_id"), body.AdapterID, body.InboundEventID, payloadHash, payload, now)
 	if err != nil {
 		if err.Error() == "adapter event idempotency conflict" {
 			problem(w, 409, "idempotency_conflict", "conflict", false, "inbound event id was already used with different content")

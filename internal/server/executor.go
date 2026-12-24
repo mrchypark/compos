@@ -162,26 +162,8 @@ func (s *Server) appendExecutorCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	id := "ain_" + uuid.NewString()
-	created := false
 	adapterID := kernel.DefaultExecutorAdapter
-	if s.store.Kind() == "rhiza" {
-		id, now, created, err = s.appendAdapterEventRhiza(r.Context(), id, callback.WorkspaceID, adapterID, callback.CallbackID, hash, payload, now)
-	} else {
-		err = s.store.Exec(r.Context(), "executor-inbound:"+callback.WorkspaceID+":"+callback.CallbackID, `INSERT INTO adapter_inbound_events VALUES(?,?,?,?,?,?,'appended',?)`, id, callback.WorkspaceID, adapterID, callback.CallbackID, hash, payload, now)
-		if err != nil {
-			var existingID, existingHash, existingAt string
-			lookupErr := s.store.ReadRow(r.Context(), store.ReadLinearizable, `SELECT id,payload_hash,received_at FROM adapter_inbound_events WHERE workspace_id=? AND adapter_id=? AND inbound_event_id=?`, callback.WorkspaceID, adapterID, callback.CallbackID).Scan(&existingID, &existingHash, &existingAt)
-			if lookupErr == nil && !strings.HasPrefix(existingHash, "sha256:v2:") {
-				err = errors.New("legacy callback intent is unresolved")
-			} else if lookupErr == nil && existingHash == hash {
-				id, now, err = existingID, existingAt, nil
-			} else if lookupErr == nil {
-				err = errors.New("adapter event idempotency conflict")
-			}
-		} else {
-			created = true
-		}
-	}
+	id, now, created, err := s.appendAdapterEventRhiza(r.Context(), id, callback.WorkspaceID, adapterID, callback.CallbackID, hash, payload, now)
 	if err != nil {
 		if err.Error() == "adapter event idempotency conflict" {
 			problem(w, http.StatusConflict, "idempotency_conflict", "conflict", false, "callback id was already used for different content")
@@ -694,152 +676,85 @@ func (s *Server) dispatchExecutorOutbox(ctx context.Context) error {
 }
 
 func (s *Server) claimOutboxEvent(ctx context.Context, eventID, owner, now, leaseUntil string) (bool, error) {
-	if s.store.Kind() == "rhiza" {
-		one := int64(1)
-		err := s.store.ApplyStatements(ctx, "executor-claim:"+owner+":"+eventID+":"+uuid.NewString(), []rhiza.SQLStatement{{
-			SQL: `UPDATE outbox_events
-				SET lease_owner=?, lease_until=?, attempt_count=attempt_count+1, updated_at=?
-				WHERE id=? AND status='pending'
-				  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-				  AND (lease_until IS NULL OR lease_until < ?)`,
-			Args:                 []any{owner, leaseUntil, now, eventID, now, now},
-			ExpectedRowsAffected: &one,
-		}})
-		if err != nil {
-			if errors.Is(err, store.ErrMutationPreconditionFailed) {
-				return false, nil
-			}
-			return false, err
-		}
-		return true, nil
-	}
-	claimed := false
-	err := s.store.Transact(ctx, "executor-claim:"+eventID, func(tx store.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE outbox_events
+	one := int64(1)
+	err := s.store.ApplyStatements(ctx, "executor-claim:"+owner+":"+eventID+":"+uuid.NewString(), []rhiza.SQLStatement{{
+		SQL: `UPDATE outbox_events
 			SET lease_owner=?, lease_until=?, attempt_count=attempt_count+1, updated_at=?
 			WHERE id=? AND status='pending'
 			  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
 			  AND (lease_until IS NULL OR lease_until < ?)`,
-			owner, leaseUntil, now, eventID, now, now)
-		if err != nil {
-			return err
+		Args:                 []any{owner, leaseUntil, now, eventID, now, now},
+		ExpectedRowsAffected: &one,
+	}})
+	if err != nil {
+		if errors.Is(err, store.ErrMutationPreconditionFailed) {
+			return false, nil
 		}
-		rows, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		claimed = rows == 1
-		return nil
-	})
-	return claimed, err
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Server) abortPreDispatchClaims(ctx context.Context, claimed []claimedOutboxEvent, owner string) error {
 	now := executorTimestamp(time.Now().UTC())
-	if s.store.Kind() == "rhiza" {
-		statements := make([]rhiza.SQLStatement, 0, len(claimed))
-		for _, item := range claimed {
-			statements = append(statements, rhiza.SQLStatement{
-				SQL:  `UPDATE outbox_events SET lease_owner=NULL, lease_until=NULL, attempt_count=CASE WHEN attempt_count>0 THEN attempt_count-1 ELSE 0 END, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
-				Args: []any{now, item.event.ID, owner},
-			})
-		}
-		return s.store.ApplyStatements(ctx, "executor-abort-claim:"+uuid.NewString(), statements)
+	statements := make([]rhiza.SQLStatement, 0, len(claimed))
+	for _, item := range claimed {
+		statements = append(statements, rhiza.SQLStatement{
+			SQL:  `UPDATE outbox_events SET lease_owner=NULL, lease_until=NULL, attempt_count=CASE WHEN attempt_count>0 THEN attempt_count-1 ELSE 0 END, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
+			Args: []any{now, item.event.ID, owner},
+		})
 	}
-	return s.store.Transact(ctx, "executor-abort-claim:"+claimed[0].event.ID, func(tx store.Tx) error {
-		for _, item := range claimed {
-			if _, err := tx.ExecContext(ctx, `UPDATE outbox_events SET lease_owner=NULL, lease_until=NULL, attempt_count=CASE WHEN attempt_count>0 THEN attempt_count-1 ELSE 0 END, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`, now, item.event.ID, owner); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return s.store.ApplyStatements(ctx, "executor-abort-claim:"+uuid.NewString(), statements)
 }
 
 func (s *Server) markOutboxEventsPublished(ctx context.Context, claimed []claimedOutboxEvent, owner, now string) error {
-	if s.store.Kind() == "rhiza" {
-		one := int64(1)
-		for _, item := range claimed {
-			err := s.store.ApplyStatements(ctx, "executor-published:"+owner+":"+item.event.ID, []rhiza.SQLStatement{{
-				SQL:                  `UPDATE outbox_events SET status='published', lease_owner=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
-				Args:                 []any{now, item.event.ID, owner},
-				ExpectedRowsAffected: &one,
-			}})
-			if err != nil {
-				if errors.Is(err, store.ErrMutationPreconditionFailed) {
-					log.Printf("executor outbox lease lost before publish mark: event=%s owner=%s", item.event.ID, owner)
-					continue
-				}
-				return err
-			}
-		}
-		return nil
-	}
-	return s.store.Transact(ctx, "executor-published:"+claimed[0].event.ID, func(tx store.Tx) error {
-		for _, item := range claimed {
-			res, err := tx.ExecContext(ctx, `UPDATE outbox_events SET status='published', lease_owner=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`, now, item.event.ID, owner)
-			if err != nil {
-				return err
-			}
-			if rows, err := res.RowsAffected(); err == nil && rows == 0 {
+	one := int64(1)
+	for _, item := range claimed {
+		err := s.store.ApplyStatements(ctx, "executor-published:"+owner+":"+item.event.ID, []rhiza.SQLStatement{{
+			SQL:                  `UPDATE outbox_events SET status='published', lease_owner=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
+			Args:                 []any{now, item.event.ID, owner},
+			ExpectedRowsAffected: &one,
+		}})
+		if err != nil {
+			if errors.Is(err, store.ErrMutationPreconditionFailed) {
 				log.Printf("executor outbox lease lost before publish mark: event=%s owner=%s", item.event.ID, owner)
+				continue
 			}
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (s *Server) releaseClaimedOutboxEvents(ctx context.Context, claimed []claimedOutboxEvent, owner string, nowTime time.Time, dispatchErr error) error {
 	now := executorTimestamp(nowTime)
-	if s.store.Kind() == "rhiza" {
-		one := int64(1)
-		for _, item := range claimed {
-			var stmt rhiza.SQLStatement
-			if item.attempts >= executorMaxAttempts {
-				log.Printf("executor outbox event quarantined as failed after %d attempts: event=%s err=%v", item.attempts, item.event.ID, dispatchErr)
-				stmt = rhiza.SQLStatement{
-					SQL:                  `UPDATE outbox_events SET status='failed', lease_owner=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
-					Args:                 []any{now, item.event.ID, owner},
-					ExpectedRowsAffected: &one,
-				}
-			} else {
-				nextAt := executorTimestamp(nowTime.Add(executorBackoff(item.attempts)))
-				stmt = rhiza.SQLStatement{
-					SQL:                  `UPDATE outbox_events SET lease_owner=NULL, lease_until=NULL, next_attempt_at=?, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
-					Args:                 []any{nextAt, now, item.event.ID, owner},
-					ExpectedRowsAffected: &one,
-				}
+	one := int64(1)
+	for _, item := range claimed {
+		var stmt rhiza.SQLStatement
+		if item.attempts >= executorMaxAttempts {
+			log.Printf("executor outbox event quarantined as failed after %d attempts: event=%s err=%v", item.attempts, item.event.ID, dispatchErr)
+			stmt = rhiza.SQLStatement{
+				SQL:                  `UPDATE outbox_events SET status='failed', lease_owner=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
+				Args:                 []any{now, item.event.ID, owner},
+				ExpectedRowsAffected: &one,
 			}
-			if err := s.store.ApplyStatements(ctx, "executor-release:"+owner+":"+item.event.ID+":"+uuid.NewString(), []rhiza.SQLStatement{stmt}); err != nil {
-				if errors.Is(err, store.ErrMutationPreconditionFailed) {
-					log.Printf("executor outbox lease lost before release: event=%s owner=%s", item.event.ID, owner)
-					continue
-				}
-				return err
+		} else {
+			nextAt := executorTimestamp(nowTime.Add(executorBackoff(item.attempts)))
+			stmt = rhiza.SQLStatement{
+				SQL:                  `UPDATE outbox_events SET lease_owner=NULL, lease_until=NULL, next_attempt_at=?, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
+				Args:                 []any{nextAt, now, item.event.ID, owner},
+				ExpectedRowsAffected: &one,
 			}
 		}
-		return nil
-	}
-	return s.store.Transact(ctx, "executor-release:"+claimed[0].event.ID, func(tx store.Tx) error {
-		for _, item := range claimed {
-			var res sql.Result
-			var err error
-			if item.attempts >= executorMaxAttempts {
-				log.Printf("executor outbox event quarantined as failed after %d attempts: event=%s err=%v", item.attempts, item.event.ID, dispatchErr)
-				res, err = tx.ExecContext(ctx, `UPDATE outbox_events SET status='failed', lease_owner=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`, now, item.event.ID, owner)
-			} else {
-				nextAt := executorTimestamp(nowTime.Add(executorBackoff(item.attempts)))
-				res, err = tx.ExecContext(ctx, `UPDATE outbox_events SET lease_owner=NULL, lease_until=NULL, next_attempt_at=?, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`, nextAt, now, item.event.ID, owner)
-			}
-			if err != nil {
-				return err
-			}
-			if rows, err := res.RowsAffected(); err == nil && rows == 0 {
+		if err := s.store.ApplyStatements(ctx, "executor-release:"+owner+":"+item.event.ID+":"+uuid.NewString(), []rhiza.SQLStatement{stmt}); err != nil {
+			if errors.Is(err, store.ErrMutationPreconditionFailed) {
 				log.Printf("executor outbox lease lost before release: event=%s owner=%s", item.event.ID, owner)
+				continue
 			}
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func validateExecutorAcknowledgement(body io.Reader, events []executorOutboxEvent) error {

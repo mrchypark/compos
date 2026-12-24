@@ -83,10 +83,10 @@ func TestObjectKeyRoutes(t *testing.T) {
 	}
 	row := "/" + receipt.Aggregate.ID
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := db.DB().Exec(`INSERT INTO workspaces VALUES('wks_other','other','Other',1,?,?)`, now, now); err != nil {
+	if _, err := testDBExec(db, `INSERT INTO workspaces VALUES('wks_other','other','Other',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.DB().Exec(`INSERT INTO object_types (id,workspace_id,key,singular,plural,schema_version,field_schema_json,relation_schema_json,state_machine_id,version,created_at,updated_at,created_by_principal_id,updated_by_principal_id) SELECT 'other_type','wks_other',key,singular,plural,schema_version,field_schema_json,relation_schema_json,state_machine_id,version,created_at,updated_at,created_by_principal_id,updated_by_principal_id FROM object_types WHERE id=?`, typ.Aggregate.ID); err != nil {
+	if _, err := testDBExec(db, `INSERT INTO object_types (id,workspace_id,key,singular,plural,schema_version,field_schema_json,relation_schema_json,state_machine_id,version,created_at,updated_at,created_by_principal_id,updated_by_principal_id) SELECT 'other_type','wks_other',key,singular,plural,schema_version,field_schema_json,relation_schema_json,state_machine_id,version,created_at,updated_at,created_by_principal_id,updated_by_principal_id FROM object_types WHERE id=?`, typ.Aggregate.ID); err != nil {
 		t.Fatal(err)
 	}
 	filter := "?filter=" + url.QueryEscape(`(id = "`+receipt.Aggregate.ID+`")`)
@@ -125,7 +125,7 @@ func TestObjectKeyRoutes(t *testing.T) {
 	if unknown.Code != http.StatusNotFound {
 		t.Fatalf("unknown: %d %s", unknown.Code, unknown.Body.String())
 	}
-	if _, err := db.DB().Exec(`UPDATE object_types SET archived_at=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), typ.Aggregate.ID); err != nil {
+	if _, err := testDBExec(db, `UPDATE object_types SET archived_at=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), typ.Aggregate.ID); err != nil {
 		t.Fatal(err)
 	}
 	archived := authRequest(t, handler, http.MethodGet, keyPath+filter, token, nil)
@@ -139,7 +139,7 @@ func TestObjectKeyRoutesSpecialKeys(t *testing.T) {
 		t.Run(strconv.Quote(key), func(t *testing.T) {
 			db, handler, execute := newWorkflowTestRuntime(t)
 			typ := execute("special_type", "object_type.define", "object_type", nil, map[string]any{"key": "original", "singular": "Item", "plural": "Items", "field_schema": map[string]any{"type": "object"}})
-			if _, err := db.DB().Exec(`UPDATE object_types SET key=? WHERE id=?`, key, typ.Aggregate.ID); err != nil {
+			if _, err := testDBExec(db, `UPDATE object_types SET key=? WHERE id=?`, key, typ.Aggregate.ID); err != nil {
 				t.Fatal(err)
 			}
 			schema := authRequest(t, handler, http.MethodGet, "/api/v1/workspaces/wks_1/schema", "", nil)
@@ -242,7 +242,7 @@ func TestTypedObjectCatalogScopesBeforePagingAndPinsWorkspaceAndType(t *testing.
 	first := execute("cmd_scope_first", "object.create", "object_instance", nil, map[string]any{"object_type_key": "scope_items", "title": "Unselected first"})
 	allowed := execute("cmd_scope_allowed", "object.create", "object_instance", nil, map[string]any{"object_type_key": "scope_items", "title": "Authorized"})
 	token := typedObjectAuthFixture(t, handler)
-	if _, err := db.DB().Exec(`UPDATE object_instances SET updated_at=? WHERE id=?`, "2999-01-01T00:00:00Z", first.Aggregate.ID); err != nil {
+	if _, err := testDBExec(db, `UPDATE object_instances SET updated_at=? WHERE id=?`, "2999-01-01T00:00:00Z", first.Aggregate.ID); err != nil {
 		t.Fatal(err)
 	}
 	// This is Exposure's exact shape: authorized IDs, ANDed with the caller's id filter.
@@ -260,7 +260,7 @@ func TestTypedObjectCatalogScopesBeforePagingAndPinsWorkspaceAndType(t *testing.
 	if wrongType.Code != http.StatusOK || !strings.Contains(wrongType.Body.String(), `"data":[]`) {
 		t.Fatalf("wrong type status=%d body=%s", wrongType.Code, wrongType.Body.String())
 	}
-	_, err := db.DB().Exec(`INSERT INTO workspaces VALUES('wks_other','other','Other',1,?,?)`, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
+	_, err := testDBExec(db, `INSERT INTO workspaces VALUES('wks_other','other','Other',1,?,?)`, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestTypedObjectCommandsPinIdentityAndRequireVersion(t *testing.T) {
 		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
 	}
 	var objectID string
-	if err := db.DB().QueryRow(`SELECT id FROM object_instances WHERE workspace_id='wks_1' AND title='Created'`).Scan(&objectID); err != nil {
+	if err := testDBQueryRow(db, `SELECT id FROM object_instances WHERE workspace_id='wks_1' AND title='Created'`).Scan(&objectID); err != nil {
 		t.Fatal(err)
 	}
 	row := "/" + objectID
@@ -330,7 +330,7 @@ func TestTypedObjectCommandsPinIdentityAndRequireVersion(t *testing.T) {
 		t.Fatalf("archive status=%d body=%s", archive.Code, archive.Body.String())
 	}
 	var archived string
-	if err := db.DB().QueryRow(`SELECT archived_at FROM object_instances WHERE id=?`, objectID).Scan(&archived); err != nil || archived == "" {
+	if err := testDBQueryRow(db, `SELECT archived_at FROM object_instances WHERE id=?`, objectID).Scan(&archived); err != nil || archived == "" {
 		t.Fatalf("archive did not change row: archived=%q err=%v", archived, err)
 	}
 }
@@ -353,12 +353,12 @@ func TestTypedObjectCommandReplays(t *testing.T) {
 	snapshot := func() string {
 		t.Helper()
 		var rows string
-		if err := db.DB().QueryRow(`SELECT COALESCE(json_group_array(json_object('id',id,'title',title,'values',payload_json,'version',version,'archived_at',archived_at,'updated_at',updated_at)),'[]') FROM object_instances`).Scan(&rows); err != nil {
+		if err := testDBQueryRow(db, `SELECT COALESCE(json_group_array(json_object('id',id,'title',title,'values',payload_json,'version',version,'archived_at',archived_at,'updated_at',updated_at)),'[]') FROM object_instances`).Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
 		for _, table := range []string{"command_ledger", "activities", "outbox_events", "projection_events", "journal_records"} {
 			var count int
-			if err := db.DB().QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&count); err != nil {
+			if err := testDBQueryRow(db, `SELECT COUNT(*) FROM ` + table).Scan(&count); err != nil {
 				t.Fatal(err)
 			}
 			rows += fmt.Sprintf("/%s=%d", table, count)
@@ -401,7 +401,7 @@ func TestTypedObjectCommandReplays(t *testing.T) {
 			}
 			if step.name == "create" {
 				var payload string
-				if err := db.DB().QueryRow(`SELECT payload_json FROM command_ledger WHERE command_id=?`, receipt.CommandID).Scan(&payload); err != nil {
+				if err := testDBQueryRow(db, `SELECT payload_json FROM command_ledger WHERE command_id=?`, receipt.CommandID).Scan(&payload); err != nil {
 					t.Fatal(err)
 				}
 				var fields map[string]json.RawMessage
@@ -595,7 +595,7 @@ func TestWorkspaceSchemaTransitionAndCausationHeaders(t *testing.T) {
 	}
 
 	var causationJSON string
-	if err := db.DB().QueryRow(`SELECT causation_json FROM command_ledger WHERE workspace_id=? AND command_id=?`, wsID, createOut.CommandID).Scan(&causationJSON); err != nil {
+	if err := testDBQueryRow(db, `SELECT causation_json FROM command_ledger WHERE workspace_id=? AND command_id=?`, wsID, createOut.CommandID).Scan(&causationJSON); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(causationJSON, `"attempt_id":"att_123"`) || !strings.Contains(causationJSON, `"event_id":"evt_456"`) {

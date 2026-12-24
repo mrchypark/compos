@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/mrchypark/compos/internal/store"
@@ -63,7 +62,7 @@ func TestMutationResolutionRhiza(t *testing.T) {
 }
 
 func TestCommandResolutionPrecisionLegacyAndEffectiveEnvelope(t *testing.T) {
-	s, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "test.sqlite")})
+	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +103,7 @@ func TestCommandResolutionPrecisionLegacyAndEffectiveEnvelope(t *testing.T) {
 		t.Fatalf("precision replay %d %s", got.Code, got.Body.String())
 	}
 	c["payload"].(map[string]any)["field_schema"].(map[string]any)["maximum"] = json.Number("9007199254740992")
-	if _, err := s.DB().Exec(`UPDATE command_ledger SET payload_hash='sha256:legacy' WHERE command_id='precision-command'`); err != nil {
+	if _, err := testDBExec(s, `UPDATE command_ledger SET payload_hash='sha256:legacy' WHERE command_id='precision-command'`); err != nil {
 		t.Fatal(err)
 	}
 	resolve("unknown")

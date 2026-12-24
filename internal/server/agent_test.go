@@ -37,15 +37,15 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	execute("cmd_agent_route", "work.route", "work_stream", &workID, map[string]any{"participant": map[string]any{"kind": "agent", "id": agent.Aggregate.ID}})
 
 	var invocationID, eventType, outbox string
-	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, workID).Scan(&invocationID); err != nil {
+	if err := testDBQueryRow(s, `SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, workID).Scan(&invocationID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().QueryRow(`SELECT event_type,payload_json FROM outbox_events WHERE command_id='cmd_agent_route'`).Scan(&eventType, &outbox); err != nil || eventType != "agent.run" || !strings.Contains(outbox, `"agent_definition"`) {
+	if err := testDBQueryRow(s, `SELECT event_type,payload_json FROM outbox_events WHERE command_id='cmd_agent_route'`).Scan(&eventType, &outbox); err != nil || eventType != "agent.run" || !strings.Contains(outbox, `"agent_definition"`) {
 		t.Fatalf("agent outbox type=%q payload=%s err=%v", eventType, outbox, err)
 	}
 	callback := executorCallback{CallbackID: "cb_agent", WorkspaceID: "wks_1", ExecutionRequestID: invocationID, ExecutionID: "exec_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":"Because."}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	payload := canonical(callback)
-	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_agent','wks_1','executor','cb_agent',?,?,'appended',?)`, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO adapter_inbound_events VALUES('ain_agent','wks_1','executor','cb_agent',?,?,'appended',?)`, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
 		t.Fatal(err)
 	}
 	streamID, principalID, requestKind, err := handler.executorInvocation(ctx, callback)
@@ -62,7 +62,7 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	}
 	for kind, want := range map[string]int{"work.routed": 1, "agent.requested": 1, "agent.succeeded": 1, "work.submitted": 1, "work.satisfied": 1} {
 		var got int
-		if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind=?`, workID, kind).Scan(&got); err != nil || got != want {
+		if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind=?`, workID, kind).Scan(&got); err != nil || got != want {
 			t.Fatalf("%s=%d want=%d err=%v", kind, got, want, err)
 		}
 	}
@@ -72,7 +72,7 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	postCompletion := callback
 	postCompletion.CallbackID = "cb_agent_after_completion"
 	postCompletionPayload := canonical(postCompletion)
-	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_agent_after_completion','wks_1','executor','cb_agent_after_completion',?,?,'appended',?)`, sha([]byte(postCompletionPayload)), postCompletionPayload, postCompletion.OccurredAt); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO adapter_inbound_events VALUES('ain_agent_after_completion','wks_1','executor','cb_agent_after_completion',?,?,'appended',?)`, sha([]byte(postCompletionPayload)), postCompletionPayload, postCompletion.OccurredAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := handler.reduceExecutorCallbackCore(ctx, postCompletion, workID, "dev", "agent.requested"); err == nil || !strings.Contains(err.Error(), "already terminal") {
@@ -84,19 +84,19 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	execute("cmd_late_agent_route", "work.route", "work_stream", &lateWorkID, map[string]any{"participant": map[string]any{"kind": "agent", "id": agent.Aggregate.ID}})
 	execute("cmd_late_agent_cancel", "work.cancel", "work_stream", &lateWorkID, map[string]any{"reason": "no longer needed"})
 	var lateInvocationID string
-	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, lateWorkID).Scan(&lateInvocationID); err != nil {
+	if err := testDBQueryRow(s, `SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, lateWorkID).Scan(&lateInvocationID); err != nil {
 		t.Fatal(err)
 	}
 	lateCallback := executorCallback{CallbackID: "cb_late_agent", WorkspaceID: "wks_1", ExecutionRequestID: lateInvocationID, ExecutionID: "exec_late_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_late_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":"Too late."}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	latePayload := canonical(lateCallback)
-	if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES('ain_late_agent','wks_1','executor','cb_late_agent',?,?,'appended',?)`, sha([]byte(latePayload)), latePayload, lateCallback.OccurredAt); err != nil {
+	if _, err := testDBExec(s, `INSERT INTO adapter_inbound_events VALUES('ain_late_agent','wks_1','executor','cb_late_agent',?,?,'appended',?)`, sha([]byte(latePayload)), latePayload, lateCallback.OccurredAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := handler.reduceExecutorCallbackCore(ctx, lateCallback, lateWorkID, "dev", "agent.requested"); err == nil || !strings.Contains(err.Error(), "already terminal") {
 		t.Fatalf("late Agent callback was accepted: %v", err)
 	}
 	var lateTerminal int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind IN ('agent.succeeded','agent.failed')`, lateWorkID).Scan(&lateTerminal); err != nil || lateTerminal != 0 {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind IN ('agent.succeeded','agent.failed')`, lateWorkID).Scan(&lateTerminal); err != nil || lateTerminal != 0 {
 		t.Fatalf("late Agent terminal facts=%d err=%v", lateTerminal, err)
 	}
 
@@ -104,14 +104,14 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 	invalidWorkID := invalidWork.Aggregate.ID
 	execute("cmd_invalid_agent_route", "work.route", "work_stream", &invalidWorkID, map[string]any{"participant": map[string]any{"kind": "agent", "id": agent.Aggregate.ID}})
 	var invalidInvocationID string
-	if err := s.DB().QueryRow(`SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, invalidWorkID).Scan(&invalidInvocationID); err != nil {
+	if err := testDBQueryRow(s, `SELECT correlation_id FROM journal_records WHERE stream_id=? AND kind='agent.requested'`, invalidWorkID).Scan(&invalidInvocationID); err != nil {
 		t.Fatal(err)
 	}
 	invalidCallback := executorCallback{CallbackID: "cb_invalid_agent_1", WorkspaceID: "wks_1", ExecutionRequestID: invalidInvocationID, ExecutionID: "exec_invalid_agent", ProviderKey: "agent.run", ProviderRunRef: "exec_invalid_agent", HandlerVersion: "1", RuntimeStatus: "succeeded", AttemptCount: 1, Result: json.RawMessage(`{"answer":7}`), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	appendCallback := func(id string, callback executorCallback) {
 		t.Helper()
 		payload := canonical(callback)
-		if _, err := s.DB().Exec(`INSERT INTO adapter_inbound_events VALUES(?,'wks_1','executor',?,?,?,'appended',?)`, id, callback.CallbackID, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
+		if _, err := testDBExec(s, `INSERT INTO adapter_inbound_events VALUES(?,'wks_1','executor',?,?,?,'appended',?)`, id, callback.CallbackID, sha([]byte(payload)), payload, callback.OccurredAt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,10 +126,10 @@ func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
 		t.Fatalf("equivalent invalid Agent result status=%q err=%v", status, err)
 	}
 	var invalidTerminal, reducedCallbacks int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='agent.failed'`, invalidWorkID).Scan(&invalidTerminal); err != nil {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM journal_records WHERE stream_id=? AND kind='agent.failed'`, invalidWorkID).Scan(&invalidTerminal); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM adapter_inbound_events WHERE inbound_event_id IN ('cb_invalid_agent_1','cb_invalid_agent_2') AND status='reduced'`).Scan(&reducedCallbacks); err != nil {
+	if err := testDBQueryRow(s, `SELECT COUNT(*) FROM adapter_inbound_events WHERE inbound_event_id IN ('cb_invalid_agent_1','cb_invalid_agent_2') AND status='reduced'`).Scan(&reducedCallbacks); err != nil {
 		t.Fatal(err)
 	}
 	if invalidTerminal != 1 || reducedCallbacks != 2 {
