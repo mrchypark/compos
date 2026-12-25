@@ -127,6 +127,26 @@ func (s *Store) WithGuardProbe(next http.Handler) http.Handler {
 	return managedruntime.WithGuardProbe(next, app)
 }
 
+type watchTablesRuntime interface {
+	WatchTables(tables ...string) (<-chan uint64, func(), error)
+}
+
+// WatchTables subscribes to zero-consensus local apply notifications whenever a
+// committed batch modifies any of the named tables (or a checkpoint restore
+// advances the tip). Returns a nil channel and false when the underlying
+// runtime does not expose WatchTables or is already closed.
+func (s *Store) WatchTables(tables ...string) (<-chan uint64, func(), bool) {
+	watcher, ok := s.runtime.(watchTablesRuntime)
+	if !ok {
+		return nil, func() {}, false
+	}
+	ch, stop, err := watcher.WatchTables(tables...)
+	if err != nil {
+		return nil, func() {}, false
+	}
+	return ch, stop, true
+}
+
 func initializeManagedApp(ctx context.Context, app managedruntime.App) (*Store, error) {
 	recovery, ok := app.(interface {
 		RecoverRequest(context.Context, network.RequestStatusRequest) (managedsql.RecoveryResult, error)

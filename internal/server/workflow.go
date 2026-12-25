@@ -57,6 +57,8 @@ func (s *Server) runWorkflowScheduler(ctx context.Context) {
 	defer close(s.workflowDone)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	tableWatch, stopWatch, _ := s.store.WatchTables("journal_records", "projection_events", "activities", "reactive_rules", "reactive_rule_evaluations")
+	defer stopWatch()
 	for {
 		if err := s.advanceWorkDeadlines(ctx); err != nil {
 			if isStoreClosedError(err) {
@@ -80,6 +82,10 @@ func (s *Server) runWorkflowScheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.workflowWake:
+		case _, ok := <-tableWatch:
+			if !ok {
+				tableWatch = nil
+			}
 		case <-ticker.C:
 		}
 	}
