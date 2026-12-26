@@ -13,7 +13,6 @@ import (
 	"github.com/mrchypark/rhiza/pkg/managedsql"
 	"github.com/mrchypark/rhiza/pkg/network"
 	sqlite3driver "github.com/ncruces/go-sqlite3/driver"
-	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
 
 const (
@@ -45,7 +44,7 @@ type rhizaRuntime interface {
 }
 
 func splitSchema() ([]string, error) {
-	db, err := sqlite3driver.Open(":memory:", fts5.Register)
+	db, err := sqlite3driver.Open(":memory:")
 	if err != nil {
 		return nil, err
 	}

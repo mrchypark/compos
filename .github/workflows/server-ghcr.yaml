@@ -17,6 +17,10 @@ on:
         description: Push the tested server image after all gates pass
         type: boolean
         default: false
+      release_tag:
+        description: Optional existing release tag at this commit (publishes :<tag>, :<tag>-s3, :<tag>-gcs, :<tag>-az manifests)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -111,19 +115,10 @@ jobs:
         run: |
           mkdir -p release-results
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]'):sha-$GITHUB_SHA-${{ matrix.arch }}"
-          echo "SERVER_IMAGE=$image" >> "$GITHUB_ENV"
+          repo="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "SERVER_REPO=$repo" >> "$GITHUB_ENV"
           printf '%s\n' "$GITHUB_SHA" > release-results/source-sha.txt
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
-      - name: Build server only and load before smoke
-        shell: sh
-        run: |
-          docker buildx build --target server --platform "${{ matrix.platform }}" --load \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "$SERVER_IMAGE" --metadata-file release-results/build.json .
-          docker image inspect "$SERVER_IMAGE" > release-results/image.json
-      - name: Health, workspace and Person image smoke
-        run: sh scripts/release/server-smoke.sh "$SERVER_IMAGE" release-results
       - name: Login to GHCR
         if: inputs.publish && needs.verify.result == 'success' && needs.recovery.result == 'success'
         uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
@@ -131,15 +126,33 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push exactly the smoke-tested image
-        if: inputs.publish && needs.verify.result == 'success' && needs.recovery.result == 'success'
+      - name: Build, smoke-test, and push image variants (no-oss, -s3, -gcs, -az)
         shell: sh
+        env:
+          PUBLISH: ${{ inputs.publish && needs.verify.result == 'success' && needs.recovery.result == 'success' }}
         run: |
-          docker push "$SERVER_IMAGE" > release-results/push.log 2>&1
-          cat release-results/push.log
-          docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-            "$SERVER_IMAGE" > release-results/repo-digests.txt
-          grep -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' release-results/repo-digests.txt
+          set -eu
+          for spec in "default::" "s3:-s3:s3" "gcs:-gcs:gcs" "az:-az:azure"; do
+            variant=$(printf '%s' "$spec" | cut -d: -f1)
+            suffix=$(printf '%s' "$spec" | cut -d: -f2)
+            tags=$(printf '%s' "$spec" | cut -d: -f3)
+            image="${SERVER_REPO}:sha-${GITHUB_SHA}${suffix}-${{ matrix.arch }}"
+            vdir="release-results/${variant}"
+            mkdir -p "$vdir"
+            docker buildx build --target server --platform "${{ matrix.platform }}" --load \
+              --build-arg "RHIZA_BUILD_TAGS=${tags}" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$image" --metadata-file "$vdir/build.json" .
+            docker image inspect "$image" > "$vdir/image.json"
+            sh scripts/release/server-smoke.sh "$image" "$vdir"
+            if [ "$PUBLISH" = "true" ]; then
+              docker push "$image" > "$vdir/push.log" 2>&1
+              cat "$vdir/push.log"
+              docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+                "$image" > "$vdir/repo-digests.txt"
+              grep -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "$vdir/repo-digests.txt"
+            fi
+          done
       - name: Upload image evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -157,6 +170,11 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-image-amd64-${{ github.sha }}
@@ -171,15 +189,48 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish multi-arch manifest from smoke-tested digests
+      - name: Publish multi-arch manifests from smoke-tested digests
         shell: sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -eu
-          image="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]'):sha-$GITHUB_SHA"
-          amd64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' release-results/amd64/repo-digests.txt)
-          arm64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' release-results/arm64/repo-digests.txt)
-          docker buildx imagetools create -t "$image" "$amd64_digest" "$arm64_digest"
-          docker buildx imagetools inspect "$image" > release-results/manifest.txt
+          repo="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          if [ -n "$RELEASE_TAG" ]; then
+            git check-ref-format "refs/tags/$RELEASE_TAG"
+            ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG")
+            type=$(printf '%s' "$ref" | jq -r .object.type)
+            sha=$(printf '%s' "$ref" | jq -r .object.sha)
+            if [ "$type" = tag ]; then
+              ref=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha")
+              type=$(printf '%s' "$ref" | jq -r .object.type)
+              sha=$(printf '%s' "$ref" | jq -r .object.sha)
+            fi
+            test "$type" = commit && test "$sha" = "$GITHUB_SHA"
+          fi
+          : > release-results/manifest.txt
+          for spec in "default:" "s3:-s3" "gcs:-gcs" "az:-az"; do
+            variant=$(printf '%s' "$spec" | cut -d: -f1)
+            suffix=$(printf '%s' "$spec" | cut -d: -f2)
+            amd64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "release-results/amd64/${variant}/repo-digests.txt")
+            arm64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "release-results/arm64/${variant}/repo-digests.txt")
+            sha_tag="${repo}:sha-${GITHUB_SHA}${suffix}"
+            if [ -n "$RELEASE_TAG" ]; then
+              rel_tag="${repo}:${RELEASE_TAG}${suffix}"
+              docker buildx imagetools create -t "$sha_tag" -t "$rel_tag" "$amd64_digest" "$arm64_digest"
+              {
+                echo "=== $rel_tag ($sha_tag) ==="
+                docker buildx imagetools inspect "$rel_tag"
+              } >> release-results/manifest.txt
+            else
+              docker buildx imagetools create -t "$sha_tag" "$amd64_digest" "$arm64_digest"
+              {
+                echo "=== $sha_tag ==="
+                docker buildx imagetools inspect "$sha_tag"
+              } >> release-results/manifest.txt
+            fi
+          done
           cat release-results/manifest.txt
       - name: Upload manifest evidence
         if: always()
