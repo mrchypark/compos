@@ -2,6 +2,8 @@ name: test compos
 
 on:
   push:
+    branches:
+      - main
   pull_request:
     paths:
       - "go.mod"
@@ -15,6 +17,10 @@ on:
       - ".github/workflows/server-ghcr.yaml"
       - ".github/workflows/test.yaml"
 
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -22,21 +28,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
-      - name: Shell syntax
-        run: find scripts -name '*.sh' -exec sh -c 'for script do echo "$script"; sh -n "$script" || exit 1; done' sh {} +
-
-      - name: Install ShellCheck
+      - name: Shell syntax and ShellCheck
         run: |
-          sudo apt-get update
-          sudo apt-get install -y shellcheck
-
-      - name: ShellCheck
-        run: shellcheck -S warning scripts/*.sh
+          find scripts -name '*.sh' -exec sh -c 'for script do echo "$script"; sh -n "$script" || exit 1; done' sh {} +
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          shellcheck -S warning scripts/*.sh
 
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Validate GitHub workflows and storage gate
         run: |
@@ -50,18 +55,13 @@ jobs:
           grep -Fx "FROM golang:$(sed -n 's/^go //p' go.mod)-trixie AS go-build" Dockerfile
 
       - name: Rhiza deploy contract
+        run: sh deploy/check-rhiza.sh
+
+      - name: Go vet, test, and user journey
         run: |
-          go mod download
-          sh deploy/check-rhiza.sh
-
-      - name: Go test
-        run: go test ./...
-
-      - name: Go user journey
-        run: ./scripts/e2e-user-journey.sh
-
-      - name: Go vet
-        run: go vet ./...
+          go vet ./...
+          go test ./...
+          ./scripts/e2e-user-journey.sh
 
   rhiza-cluster:
     runs-on: ubuntu-24.04
@@ -73,6 +73,7 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Rhiza three-node failure and recovery
         run: ./scripts/e2e-rhiza-cluster.sh

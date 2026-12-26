@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: server-ghcr-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 jobs:
   recovery:
     runs-on: ubuntu-24.04
@@ -37,7 +41,7 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
       - name: Four-provider recovery and replay
         run: sh scripts/release/storage-gate-floci.sh recovery-results recovery
       - name: Upload recovery evidence
@@ -46,6 +50,30 @@ jobs:
         with:
           name: storage-recovery-${{ github.sha }}
           path: recovery-results/
+          if-no-files-found: warn
+
+  ha-quorum:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Required HA quorum-loss recovery
+        run: sh scripts/release/ha-quorum-gate.sh ha-results
+      - name: Upload HA quorum evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ha-quorum-${{ github.sha }}
+          path: ha-results/
           if-no-files-found: warn
 
   verify:
@@ -71,13 +99,11 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
       - name: Validate storage gate fixtures
         run: |
           sh scripts/release/storage-gate-test.sh
           sh scripts/release/ha-quorum-gate-test.sh
-      - name: Required HA quorum-loss recovery
-        run: sh scripts/release/ha-quorum-gate.sh release-results
       - name: Go tests including typed queries and credential-free HTTP
         run: go test -tags=s3,gcs,azure -json -count=1 -timeout=20m ./... > release-results/go-tests.jsonl 2>&1
       - name: Required single-node recovery, replay and process termination
@@ -93,7 +119,7 @@ jobs:
   image:
     # Run image diagnostics even when the separate storage gate is blocked.
     if: ${{ always() && !cancelled() }}
-    needs: [verify, recovery]
+    needs: [verify, ha-quorum, recovery]
     strategy:
       fail-fast: false
       matrix:
@@ -120,7 +146,7 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > release-results/source-sha.txt
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
       - name: Login to GHCR
-        if: inputs.publish && needs.verify.result == 'success' && needs.recovery.result == 'success'
+        if: inputs.publish && needs.verify.result == 'success' && needs.ha-quorum.result == 'success' && needs.recovery.result == 'success'
         uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
         with:
           registry: ghcr.io
@@ -129,9 +155,10 @@ jobs:
       - name: Build, smoke-test, and push image variants (no-oss, -s3, -gcs, -az)
         shell: sh
         env:
-          PUBLISH: ${{ inputs.publish && needs.verify.result == 'success' && needs.recovery.result == 'success' }}
+          PUBLISH: ${{ inputs.publish && needs.verify.result == 'success' && needs.ha-quorum.result == 'success' && needs.recovery.result == 'success' }}
         run: |
           set -eu
+          cache_scope="compos-${{ matrix.arch }}"
           for spec in "default::" "s3:-s3:s3" "gcs:-gcs:gcs" "az:-az:azure"; do
             variant=$(printf '%s' "$spec" | cut -d: -f1)
             suffix=$(printf '%s' "$spec" | cut -d: -f2)
@@ -141,18 +168,45 @@ jobs:
             mkdir -p "$vdir"
             docker buildx build --target server --platform "${{ matrix.platform }}" --load \
               --build-arg "RHIZA_BUILD_TAGS=${tags}" \
+              --cache-from "type=gha,scope=${cache_scope}-${variant}" \
+              --cache-to "type=gha,mode=max,scope=${cache_scope}-${variant}" \
               --label "org.opencontainers.image.revision=$GITHUB_SHA" \
               --tag "$image" --metadata-file "$vdir/build.json" .
             docker image inspect "$image" > "$vdir/image.json"
-            sh scripts/release/server-smoke.sh "$image" "$vdir"
-            if [ "$PUBLISH" = "true" ]; then
-              docker push "$image" > "$vdir/push.log" 2>&1
-              cat "$vdir/push.log"
-              docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-                "$image" > "$vdir/repo-digests.txt"
-              grep -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "$vdir/repo-digests.txt"
-            fi
           done
+          smoke_pids=""
+          for spec in "default:" "s3:-s3" "gcs:-gcs" "az:-az"; do
+            variant=$(printf '%s' "$spec" | cut -d: -f1)
+            suffix=$(printf '%s' "$spec" | cut -d: -f2)
+            image="${SERVER_REPO}:sha-${GITHUB_SHA}${suffix}-${{ matrix.arch }}"
+            sh scripts/release/server-smoke.sh "$image" "release-results/${variant}" &
+            smoke_pids="$smoke_pids $!"
+          done
+          for pid in $smoke_pids; do
+            wait "$pid"
+          done
+          if [ "$PUBLISH" = "true" ]; then
+            push_pids=""
+            for spec in "default:" "s3:-s3" "gcs:-gcs" "az:-az"; do
+              variant=$(printf '%s' "$spec" | cut -d: -f1)
+              suffix=$(printf '%s' "$spec" | cut -d: -f2)
+              image="${SERVER_REPO}:sha-${GITHUB_SHA}${suffix}-${{ matrix.arch }}"
+              vdir="release-results/${variant}"
+              (
+                docker push "$image" > "$vdir/push.log" 2>&1
+                docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+                  "$image" > "$vdir/repo-digests.txt"
+                grep -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "$vdir/repo-digests.txt" >/dev/null
+              ) &
+              push_pids="$push_pids $!"
+            done
+            for pid in $push_pids; do
+              wait "$pid"
+            done
+            for variant in default s3 gcs az; do
+              cat "release-results/${variant}/push.log"
+            done
+          fi
       - name: Upload image evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -162,8 +216,8 @@ jobs:
           if-no-files-found: error
 
   image-manifest:
-    if: inputs.publish && needs.verify.result == 'success' && needs.recovery.result == 'success' && needs.image.result == 'success'
-    needs: [verify, recovery, image]
+    if: inputs.publish && needs.verify.result == 'success' && needs.ha-quorum.result == 'success' && needs.recovery.result == 'success' && needs.image.result == 'success'
+    needs: [verify, ha-quorum, recovery, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
