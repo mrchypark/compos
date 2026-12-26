@@ -9,9 +9,11 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 
+ARG RHIZA_BUILD_TAGS=""
+
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -tags=s3,gcs,azure -trimpath -ldflags="-s -w" -o /out/compos-server ./cmd/server \
+    CGO_ENABLED=0 go build ${RHIZA_BUILD_TAGS:+-tags=${RHIZA_BUILD_TAGS}} -trimpath -ldflags="-s -w" -o /out/compos-server ./cmd/server \
     && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot AS server

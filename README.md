@@ -123,14 +123,9 @@ The product's highest-level vocabulary and boundaries are defined by the
   immutable Ontology revisions through `spec.publish` and Task `ontology_context`.
   Domain Event instances use schema-validated `event.emit`; Functions validate
   and emit pinned Event revisions. Composite Functions execute pinned Workflows.
-  Restarting the syncer rebuilds the active workspace from an object-only snapshot,
-  clearing obsolete search documents before indexing current objects.
 - Fresh databases use 22 application tables and schema identity
   `compos-go-sqlite-authless-v8`. Old identities are rejected; there is
   no automatic auth compatibility migration or live-data conversion.
-  Search removes hits without a valid `object_id` in the server, so existing
-  indexes work without a syncer restart or new filter settings. Responses report
-  `returnedHits` for the filtered page and omit engine totals and facets.
 
 Object-type naming is a breaking contract: every definition must provide a
 plural slug in `key` plus explicit `singular` and `plural` names. There is no
@@ -140,11 +135,25 @@ are never derived from display names.
 
 ## Docker
 
-Build the runtime images:
+Build the runtime images (default excludes cloud object-store SDKs; pass
+`RHIZA_BUILD_TAGS=s3|gcs|azure` to include one cloud backend):
 
 ```bash
+# No cloud OSS (filesystem only, smallest binary)
 docker build --target server -t compos-server:local .
+
+# Cloud object-store variants
+docker build --target server --build-arg RHIZA_BUILD_TAGS=s3 -t compos-server:local-s3 .
+docker build --target server --build-arg RHIZA_BUILD_TAGS=gcs -t compos-server:local-gcs .
+docker build --target server --build-arg RHIZA_BUILD_TAGS=azure -t compos-server:local-az .
 ```
+
+Published GHCR multi-arch images (`ghcr.io/mrchypark/compos`) follow the same
+tag convention:
+- `:<version>`, `:sha-<sha>` — no cloud OSS (filesystem only)
+- `:<version>-s3`, `:sha-<sha>-s3` — S3 (`-tags=s3`)
+- `:<version>-gcs`, `:sha-<sha>-gcs` — GCS (`-tags=gcs`)
+- `:<version>-az`, `:sha-<sha>-az` — Azure Blob (`-tags=azure`)
 
 Run the supported single-node server on `127.0.0.1:7878` with a Docker volume:
 
@@ -170,7 +179,7 @@ required environment and data prerequisites.
 For local CRUD with the same credential-free default, run the server directly:
 
 ```bash
-go run -tags=s3,gcs,azure ./cmd/server \
+go run ./cmd/server \
   -bind 127.0.0.1:3000 \
   -data-dir ./compos-data
 ```
@@ -188,42 +197,18 @@ Compos is licensed under the [Apache License 2.0](LICENSE). See the
 [third-party license texts](THIRD_PARTY_LICENSES.txt) for dependencies and
 remaining notice review.
 
-## Server binaries
+## Release images
 
-The `verify server binaries` workflow builds `composd` for Linux and macOS on
-amd64 and arm64, with CGO disabled. It tests SQLite and Rhiza writes,
-reads and restart recovery using each extracted archive on a matching runner.
-These archives contain the server binary.
-After all jobs pass, the `composd-candidate` workflow artifact contains four archives,
-their licenses, `SHA256SUMS`, and `SOURCE_SHA`. A pull request run normally
-builds GitHub's synthetic merge commit, recorded in `SOURCE_SHA`; it is a
-candidate, not a release. Verify the downloads with
-`sha256sum -c SHA256SUMS` (or an equivalent SHA-256 tool) to check integrity,
-not reproducibility. Run `composd` as in
-the direct server example above.
+Compos is distributed as multi-arch (`linux/amd64`, `linux/arm64`) distroless
+Docker images on GHCR (`ghcr.io/mrchypark/compos`) via the
+`verify and publish server GHCR` workflow.
 
-After a coordinated merge, confirm the `test compos` workflow passed and dispatch the
-`verify and publish server GHCR` workflow without publishing on the intended
-main commit. Review the applicable third-party notices for all four targets.
-Once those gates pass and publication is coordinated, create a release tag at
-that exact commit and dispatch `verify server binaries` on main with the existing
-tag and the successful test and GHCR run IDs. The workflow rebuilds and tests all
-four archives, verifies their checksums and source SHA, checks both runs and the
-tag against that commit, then publishes a GitHub release containing those
-archives, `SHA256SUMS`, and `SOURCE_SHA`. Leave the tag input empty to build a
-candidate without publishing. Candidates from earlier runs are not published;
-the release uses only the candidate built in its own run. Protect the release
-tag from updates and deletion with an active tag ruleset that has no bypass
-actors. The ruleset must explicitly include the full tag ref (or `~ALL`) and
-have no exclusions; wildcard includes and exclusions are rejected. Configure
-the `RELEASE_RULESET_TOKEN` Actions secret with a repository-scoped credential
-that has write access to the ruleset, so GitHub returns its bypass actors. The
-release fails closed if the secret, ruleset details, or protection is missing.
-The workflow's `GITHUB_TOKEN` cannot replace this credential: a GitHub Actions
-diagnostic with the release job's permissions received rules and ref conditions
-but not `bypass_actors`, so the guard rejected the protected tag. Candidate
-builds with an empty tag input do not require this credential.
-The workflow checks protection before creating and before publishing the draft;
-ruleset administrators must keep the protection active throughout the release.
-A failed publication can leave a draft release;
-inspect it before retrying.
+After merging to `main` and confirming `test compos` passes, create and protect
+a release tag (e.g. `v0.6.3`) at that exact `main` commit and dispatch
+`verify and publish server GHCR` with `publish=true` and `release_tag=<tag>`.
+Once all storage recovery, HA quorum-loss, unit/integration, and container smoke
+gates pass, the workflow publishes four multi-arch manifests:
+- `ghcr.io/mrchypark/compos:<tag>` (`:sha-<sha>`) — no cloud OSS
+- `ghcr.io/mrchypark/compos:<tag>-s3` (`:sha-<sha>-s3`) — S3 (`-tags=s3`)
+- `ghcr.io/mrchypark/compos:<tag>-gcs` (`:sha-<sha>-gcs`) — GCS (`-tags=gcs`)
+- `ghcr.io/mrchypark/compos:<tag>-az` (`:sha-<sha>-az`) — Azure Blob (`-tags=azure`)
