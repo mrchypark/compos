@@ -44,6 +44,30 @@ func (s *Server) enableWorkflowScheduler() {
 	go s.runWorkflowScheduler(ctx)
 }
 
+func isWorkTerminalError(err error) bool {
+	var commandErr *kernel.CommandError
+	return errors.As(err, &commandErr) && commandErr.Outcome == "precondition_failed" && commandErr.Message == "work stream is already terminal"
+}
+
+func isWorkCASConflictError(err error) bool {
+	var commandErr *kernel.CommandError
+	return errors.As(err, &commandErr) && commandErr.Outcome == "precondition_failed" && commandErr.Message == "command state changed before apply"
+}
+
+func isWorkflowRetryableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if isStoreClosedError(err) || errors.Is(err, context.DeadlineExceeded) || isWorkCASConflictError(err) {
+		return true
+	}
+	var commandErr *kernel.CommandError
+	if errors.As(err, &commandErr) {
+		return commandErr.Retryable || commandErr.Outcome == "quorum_unavailable" || commandErr.Outcome == "commit_unknown"
+	}
+	return false
+}
+
 func isStoreClosedError(err error) bool {
 	if err == nil {
 		return false
@@ -57,7 +81,7 @@ func (s *Server) runWorkflowScheduler(ctx context.Context) {
 	defer close(s.workflowDone)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	tableWatch, stopWatch, _ := s.store.WatchTables("journal_records", "projection_events", "activities", "reactive_rules", "reactive_rule_evaluations")
+	tableWatch, stopWatch, _ := s.store.WatchTables("journal_records", "projection_events", "reactive_rules", "reactive_rule_evaluations")
 	defer stopWatch()
 	for {
 		if err := s.advanceWorkDeadlines(ctx); err != nil {
@@ -127,6 +151,9 @@ func (s *Server) advanceWorkDeadlines(ctx context.Context) error {
 			Payload: payload, Causation: kernel.Causation{Source: "scheduler"},
 		})
 		if err != nil {
+			if isWorkTerminalError(err) || isWorkCASConflictError(err) {
+				continue
+			}
 			return err
 		}
 	}
@@ -168,7 +195,13 @@ func (s *Server) advanceWorkflows(ctx context.Context) error {
 func (s *Server) advanceWorkflow(ctx context.Context, run workflowRun) error {
 	var raw string
 	if err := s.store.ReadRow(ctx, store.ReadLinearizable, `SELECT payload_json FROM spec_revisions WHERE workspace_id=? AND id=? AND kind='workflow'`, run.workspaceID, run.workflowID).Scan(&raw); err != nil {
-		return s.completeWorkflow(ctx, run, run.principalID, "failed", map[string]any{}, "workflow revision is unavailable")
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if completeErr := s.completeWorkflow(ctx, run, run.principalID, "failed", map[string]any{}, "workflow revision is unavailable"); completeErr != nil && !isWorkTerminalError(completeErr) {
+			return completeErr
+		}
+		return nil
 	}
 	var spec map[string]any
 	if err := decodeNumberJSON([]byte(raw), &spec); err != nil {
@@ -178,12 +211,24 @@ func (s *Server) advanceWorkflow(ctx context.Context, run workflowRun) error {
 	state := &workflowState{root: run.input, current: run.input, steps: map[string]any{}, principalID: run.principalID}
 	ready, err := s.advanceWorkflowSteps(ctx, run, steps, state)
 	if err != nil {
-		return s.completeWorkflow(ctx, run, state.principalID, "failed", state.current, err.Error())
+		if isWorkTerminalError(err) {
+			return nil
+		}
+		if isWorkflowRetryableError(err) {
+			return err
+		}
+		if completeErr := s.completeWorkflow(ctx, run, state.principalID, "failed", state.current, err.Error()); completeErr != nil && !isWorkTerminalError(completeErr) {
+			return completeErr
+		}
+		return nil
 	}
 	if !ready {
 		return nil
 	}
-	return s.completeWorkflow(ctx, run, state.principalID, "succeeded", state.current, "")
+	if err := s.completeWorkflow(ctx, run, state.principalID, "succeeded", state.current, ""); err != nil && !isWorkTerminalError(err) {
+		return err
+	}
+	return nil
 }
 
 func (s *Server) advanceWorkflowSteps(ctx context.Context, run workflowRun, steps []any, state *workflowState) (bool, error) {

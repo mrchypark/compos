@@ -9,7 +9,7 @@ This feature branch uses this runtime split:
 - Go owns the API server, Kernel command runtime, embedded SQL runtime, and search syncer.
 - `github.com/mrchypark/rhiza` is the embedded canonical SQL/Graph/KV runtime;
   `github.com/ncruces/go-sqlite3` is the local/test storage driver.
-  Compos pins Rhiza v0.54.2, which provides SQL, Graph, KV,
+  Compos pins Rhiza v0.55.0, which provides SQL, Graph, KV,
   atomic statement batches, and bounded native graph traversal in that same
   embedded runtime. Local SQLite mode uses WAL, immediate write transactions, per-connection
   foreign keys, a busy timeout, RFC3339 timestamps, schema identity checks, and
@@ -19,7 +19,7 @@ Before upgrading existing Rhiza data, preserve a backup. Compos `-backup` is
 unsupported in Rhiza mode; backup planning must consider each node's local state
 and the shared object store. Consistent backup and restore procedures for each
 topology remain unverified pending confirmation from the Rhiza maintainers.
-For this Compos upgrade to Rhiza v0.54.2, use a fresh Local data directory or a new cluster with an
+For this Compos upgrade to Rhiza v0.55.0, use a fresh Local data directory or a new cluster with an
 unused archive prefix. Mixed-version peers, in-place rolling upgrades, and reuse
 of old WAL or archive state are unsupported. Keep existing clusters on their
 current format and binary version; perform a logical export and import into a new
@@ -35,7 +35,7 @@ optional managed Graph property indexes with indexed-recovery safeguards. See th
 [v0.28.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.28.0),
 [v0.39.0 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.39.0),
 [v0.40.0 storage-format notes](https://github.com/mrchypark/rhiza/releases/tag/v0.40.0),
-and the [v0.54.2 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.54.2).
+and the [v0.55.0 release notes](https://github.com/mrchypark/rhiza/releases/tag/v0.55.0).
 
 The legacy PocketBase-backed application implementation has been removed from
 this greenfield tree. Accounts and workspace-to-person identity mapping belong
@@ -66,10 +66,9 @@ The product's highest-level vocabulary and boundaries are defined by the
 
 - `RHIZA_APP_MODE=direct RHIZA_LOCAL=true RHIZA_CLUSTER_ID=compos RHIZA_NODE_ID=node-1 RHIZA_DATA_DIR=./data go run ./cmd/server` starts an
   in-process Rhiza SQL node. No standalone database server is started.
-  `COMPOS_BIND` selects the bind address. In SQLite mode only,
-  `COMPOS_SQLITE_PATH` selects the database and
-  `go run ./cmd/server -backup /safe/path/backup.sqlite` takes an online backup
-  and exits; direct SQLite backup is disabled in Rhiza mode.
+  `COMPOS_BIND` selects the bind address, and `COMPOS_DATA_DIR` (or `-data-dir`)
+  selects the default local embedded Rhiza data directory when `RHIZA_*` variables
+  are unset.
   The [direct example](deploy/rhiza-direct/compos.example.yaml) uses
   `RHIZA_OBJSTORE_DURABILITY=async`, the default without `RHIZA_PVC_CONFIG`.
   Direct multi-member clusters also support async. The [managed profile](deploy/rhiza-managed/runtime.example.json)
@@ -87,9 +86,9 @@ The product's highest-level vocabulary and boundaries are defined by the
   Function result and evaluate Task completion.
 - The public executable registry is `internal/kernel/registry.go` and contains
   generic object, relation, automation, and deletion commands.
-- SQLite is a declared local/test single-node support mode. Embedded Rhiza owns
-  production canonical commits, checkpoint bootstrap, replicated logs, and
-  recovery. A non-Local single voter needs its original data root. **Never
+- Embedded Rhiza owns all canonical commits (single-node Local, direct HA, and
+  experimental managed), checkpoint bootstrap, replicated logs, and recovery.
+  A non-Local single voter needs its original data root. **Never
   restore it onto a blank disk or switch it to Local**.
 - For [single-node DR](docs/rhiza-dr.md#new-installation), create a new store
   with `RHIZA_LOCAL=true` and `RHIZA_OBJSTORE_DURABILITY=async`
@@ -105,7 +104,7 @@ The product's highest-level vocabulary and boundaries are defined by the
   The operator-provided `RHIZA_CLUSTER_UID` selects managed mode automatically.
   Startup still requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
   The managed example requires three voters and leaves automatic recovery OFF.
-  [Embedded GuardOnly in v0.54.2](docs/rhiza-operator-integration.md#embedded-guardonly)
+  [Embedded GuardOnly in v0.55.0](docs/rhiza-operator-integration.md#embedded-guardonly)
   requires a fresh NoPVC installation. It cannot reconstruct the original
   command after Pod loss, and async recovery can lose acknowledged writes.
   These are distinct installations, not a scale-up or migration path.
@@ -154,15 +153,15 @@ docker volume create compos-data
 docker run --rm \
   -p 127.0.0.1:7878:7878 \
   -e COMPOS_BIND=0.0.0.0:7878 \
-  -e COMPOS_SQLITE_PATH=/data/compos.sqlite \
+  -e COMPOS_DATA_DIR=/data \
   -v compos-data:/data \
   compos-server:local
 ```
 
-This starts the standalone SQLite runtime. Put `/data` on durable storage and
-schedule verified backups outside the node. The server does not perform user
-authentication; place it behind the deployment's trusted gateway if access control
-is required.
+This starts the single-node embedded Rhiza Local runtime. Put `/data` on durable
+storage and configure an object store archive for disaster recovery. The server
+does not perform user authentication; place it behind the deployment's trusted
+gateway if access control is required.
 
 [the storage and deployment contract](docs/reverse-spec/05-storage-deployment.md)
 and [the API/search contract](docs/reverse-spec/06-api-search.md) for their
@@ -171,13 +170,13 @@ required environment and data prerequisites.
 For local CRUD with the same credential-free default, run the server directly:
 
 ```bash
-go run ./cmd/server \
+go run -tags=s3,gcs,azure ./cmd/server \
   -bind 127.0.0.1:3000 \
-  -database ./compos.sqlite
+  -data-dir ./compos-data
 ```
 
 Requests then use `http://127.0.0.1:3000` without credentials and are audited as
-the fixed principal `local`. The SQLite path is standalone only. For new direct
+the fixed principal `local`. For new direct
 deployments use `RHIZA_APP_MODE=direct` and `RHIZA_DATA_DIR`.
 Direct HA requires multiple `RHIZA_CLUSTER_MEMBERS` entries and a shared object store. Managed deployments
 use the [operator's runtime profile](docs/rhiza-operator-integration.md) instead.

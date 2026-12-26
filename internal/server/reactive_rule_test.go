@@ -249,6 +249,7 @@ func TestReactiveRuleEmitsOneKernelCommandAndRecoversByEvaluation(t *testing.T) 
 func TestProjectionEventsAndReactiveRulesKeepMultiEffectParentEventsPaired(t *testing.T) {
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
+	_ = handler.Close() // Stop background scheduler before inspecting raw reactiveRuleCandidates.
 	execute("cmd_multi_type", "object_type.define", "object_type", nil, map[string]any{"key": "notes", "singular": "Note", "plural": "Notes", "field_schema": map[string]any{"type": "object", "additionalProperties": false}})
 	seed := execute("cmd_multi_parent", "object.create", "object_instance", nil, map[string]any{"object_type_key": "notes", "title": "Seed", "values": map[string]any{}})
 	if seed.Aggregate == nil || seed.ProjectionSequence == nil {
@@ -318,6 +319,7 @@ func TestRhizaProjectionEventsAndReactiveRulesKeepMultiEffectParentEventsPaired(
 	defer s.Close()
 	handler := newTestServer(s)
 	defer handler.Close()
+	_ = handler.Close() // Stop background scheduler before inspecting raw reactiveRuleCandidates.
 	created := request(t, handler, "POST", "/api/v1/workspaces", map[string]any{"name": "Pairing", "key": "pairing", "idempotency_key": "pairing-workspace"})
 	if created.Code != 201 {
 		t.Fatalf("workspace status=%d body=%s", created.Code, created.Body.String())
