@@ -19,6 +19,7 @@ import (
 )
 
 func TestExecutorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
+	t.Parallel()
 	received := make(chan map[string]any, 1)
 	executor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/events" || r.Header.Get("Authorization") != "Bearer secret" {
@@ -107,6 +108,7 @@ func TestExecutorOutboxDeliveryPublishesOnlyExecutionRequests(t *testing.T) {
 }
 
 func TestExecutorOutboxRequiresMatchingAcknowledgements(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"malformed", "missing", "foreign", "wrong-event", "empty-event", "null-event", "missing-execution", "rejected", "duplicate", "unknown", "trailing", "junk", "oversized"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
@@ -240,6 +242,7 @@ func executorAcceptedResponse(t *testing.T, events []executorOutboxEvent, status
 }
 
 func TestExecutorAcknowledgementAcceptsQueuedAndTerminalExecutionStates(t *testing.T) {
+	t.Parallel()
 	events := []executorOutboxEvent{{ID: "evt_1", Data: json.RawMessage(`{"_compos":{"execution_request_id":"inv_1"}}`)}}
 	for _, status := range []string{"queued", "running", "retry_wait", "succeeded", "failed", "timed_out", "cancelled"} {
 		t.Run(status, func(t *testing.T) {
@@ -261,6 +264,7 @@ func TestExecutorAcknowledgementAcceptsQueuedAndTerminalExecutionStates(t *testi
 }
 
 func TestRhizaExecutorOutboxDispatchIsBoundedAndDrains(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-outbox-batch", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -350,6 +354,7 @@ func TestRhizaExecutorOutboxDispatchIsBoundedAndDrains(t *testing.T) {
 }
 
 func TestExecutorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -513,6 +518,7 @@ func TestExecutorCallbackIsAuthenticatedWorkspaceScopedAndIdempotent(t *testing.
 }
 
 func TestRhizaExecutorCallbackRejectsChangedReducedCallback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-callback-idempotency", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -590,6 +596,7 @@ func TestRhizaExecutorCallbackRejectsChangedReducedCallback(t *testing.T) {
 }
 
 func TestExecutorEquivalentInvalidResultConvergesAfterKernelNormalization(t *testing.T) {
+	t.Parallel()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	outbound := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
 	defer outbound.Close()
@@ -659,6 +666,7 @@ func TestExecutorEquivalentInvalidResultConvergesAfterKernelNormalization(t *tes
 }
 
 func TestExecutorComposConnectorReadsAreAuthenticatedAndWorkspaceScoped(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -743,6 +751,7 @@ func seedOutboxEvent(t *testing.T, db *store.Store, id string) {
 }
 
 func TestExecutorOutboxCompetingConsumersClaimOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -782,6 +791,7 @@ func TestExecutorOutboxCompetingConsumersClaimOnce(t *testing.T) {
 }
 
 func TestExecutorOutboxReclaimsExpiredLease(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -817,6 +827,7 @@ func TestExecutorOutboxReclaimsExpiredLease(t *testing.T) {
 }
 
 func TestExecutorOutboxBackoffAndQuarantine(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -874,6 +885,7 @@ func seedRhizaOutboxEvent(t *testing.T, db *store.Store, id string) {
 }
 
 func TestExecutorOutboxRhizaCompetingConsumersClaimOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-cas-race", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -913,6 +925,7 @@ func TestExecutorOutboxRhizaCompetingConsumersClaimOnce(t *testing.T) {
 }
 
 func TestExecutorOutboxRhizaReclaimsExpiredLease(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-cas-reclaim", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -948,6 +961,7 @@ func TestExecutorOutboxRhizaReclaimsExpiredLease(t *testing.T) {
 }
 
 func TestExecutorOutboxRhizaBackoffAndQuarantine(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "executor-cas-quarantine", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {

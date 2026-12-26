@@ -10,6 +10,7 @@ import (
 )
 
 func TestCommandErrorIncludesStructuredWorkChangeDetails(t *testing.T) {
+	t.Parallel()
 	index := 3
 	w := httptest.NewRecorder()
 	commandError(w, &kernel.CommandError{Outcome: "schema_mismatch", Message: "payload.values.quantity is below minimum", Details: &kernel.ChangeErrorDetails{ChangeIndex: &index, ClientRef: "item-3", BindingID: "items", Field: "quantity", Code: "schema_mismatch"}})
@@ -32,6 +33,7 @@ func TestCommandErrorIncludesStructuredWorkChangeDetails(t *testing.T) {
 }
 
 func TestCommandErrorWithoutDetailsKeepsExistingErrorShape(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	commandError(w, &kernel.CommandError{Outcome: "forbidden", Message: "no"})
 	var response map[string]map[string]any

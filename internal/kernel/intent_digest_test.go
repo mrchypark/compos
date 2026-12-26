@@ -3,6 +3,7 @@ package kernel
 import "testing"
 
 func TestIntentDigestPreservesNumbersAndRejectsAmbiguousJSON(t *testing.T) {
+	t.Parallel()
 	a, err := intentDigestV2([]byte(`{"x":9007199254740992,"nested":{"a":1}}`))
 	if err != nil {
 		t.Fatal(err)

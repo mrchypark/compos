@@ -123,11 +123,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        arch_spec:
           - { arch: amd64, platform: linux/amd64, runner: ubuntu-24.04 }
           - { arch: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+        variant_spec:
+          - { variant: default, suffix: '', tags: '' }
+          - { variant: s3, suffix: '-s3', tags: 's3' }
+          - { variant: gcs, suffix: '-gcs', tags: 'gcs' }
+          - { variant: az, suffix: '-az', tags: 'azure' }
+    runs-on: ${{ matrix.arch_spec.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -142,7 +147,7 @@ jobs:
           mkdir -p release-results
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           repo="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
-          echo "SERVER_REPO=$repo" >> "$GITHUB_ENV"
+          echo "SERVER_IMAGE=${repo}:sha-${GITHUB_SHA}${{ matrix.variant_spec.suffix }}-${{ matrix.arch_spec.arch }}" >> "$GITHUB_ENV"
           printf '%s\n' "$GITHUB_SHA" > release-results/source-sha.txt
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
       - name: Login to GHCR
@@ -152,66 +157,33 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build, smoke-test, and push image variants (no-oss, -s3, -gcs, -az)
+      - name: Build, smoke-test, and push image variant
         shell: sh
         env:
           PUBLISH: ${{ inputs.publish && needs.verify.result == 'success' && needs.ha-quorum.result == 'success' && needs.recovery.result == 'success' }}
         run: |
           set -eu
-          cache_scope="compos-${{ matrix.arch }}"
-          for spec in "default::" "s3:-s3:s3" "gcs:-gcs:gcs" "az:-az:azure"; do
-            variant=$(printf '%s' "$spec" | cut -d: -f1)
-            suffix=$(printf '%s' "$spec" | cut -d: -f2)
-            tags=$(printf '%s' "$spec" | cut -d: -f3)
-            image="${SERVER_REPO}:sha-${GITHUB_SHA}${suffix}-${{ matrix.arch }}"
-            vdir="release-results/${variant}"
-            mkdir -p "$vdir"
-            docker buildx build --target server --platform "${{ matrix.platform }}" --load \
-              --build-arg "RHIZA_BUILD_TAGS=${tags}" \
-              --cache-from "type=gha,scope=${cache_scope}-${variant}" \
-              --cache-to "type=gha,mode=max,scope=${cache_scope}-${variant}" \
-              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-              --tag "$image" --metadata-file "$vdir/build.json" .
-            docker image inspect "$image" > "$vdir/image.json"
-          done
-          smoke_pids=""
-          for spec in "default:" "s3:-s3" "gcs:-gcs" "az:-az"; do
-            variant=$(printf '%s' "$spec" | cut -d: -f1)
-            suffix=$(printf '%s' "$spec" | cut -d: -f2)
-            image="${SERVER_REPO}:sha-${GITHUB_SHA}${suffix}-${{ matrix.arch }}"
-            sh scripts/release/server-smoke.sh "$image" "release-results/${variant}" &
-            smoke_pids="$smoke_pids $!"
-          done
-          for pid in $smoke_pids; do
-            wait "$pid"
-          done
+          cache_scope="compos-${{ matrix.arch_spec.arch }}-${{ matrix.variant_spec.variant }}"
+          docker buildx build --target server --platform "${{ matrix.arch_spec.platform }}" --load \
+            --build-arg "RHIZA_BUILD_TAGS=${{ matrix.variant_spec.tags }}" \
+            --cache-from "type=gha,scope=${cache_scope}" \
+            --cache-to "type=gha,mode=max,scope=${cache_scope}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$SERVER_IMAGE" --metadata-file release-results/build.json .
+          docker image inspect "$SERVER_IMAGE" > release-results/image.json
+          sh scripts/release/server-smoke.sh "$SERVER_IMAGE" release-results
           if [ "$PUBLISH" = "true" ]; then
-            push_pids=""
-            for spec in "default:" "s3:-s3" "gcs:-gcs" "az:-az"; do
-              variant=$(printf '%s' "$spec" | cut -d: -f1)
-              suffix=$(printf '%s' "$spec" | cut -d: -f2)
-              image="${SERVER_REPO}:sha-${GITHUB_SHA}${suffix}-${{ matrix.arch }}"
-              vdir="release-results/${variant}"
-              (
-                docker push "$image" > "$vdir/push.log" 2>&1
-                docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-                  "$image" > "$vdir/repo-digests.txt"
-                grep -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "$vdir/repo-digests.txt" >/dev/null
-              ) &
-              push_pids="$push_pids $!"
-            done
-            for pid in $push_pids; do
-              wait "$pid"
-            done
-            for variant in default s3 gcs az; do
-              cat "release-results/${variant}/push.log"
-            done
+            docker push "$SERVER_IMAGE" > release-results/push.log 2>&1
+            cat release-results/push.log
+            docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+              "$SERVER_IMAGE" > release-results/repo-digests.txt
+            grep -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' release-results/repo-digests.txt
           fi
       - name: Upload image evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: server-image-${{ matrix.arch }}-${{ github.sha }}
+          name: server-image-${{ matrix.arch_spec.arch }}-${{ matrix.variant_spec.variant }}-${{ github.sha }}
           path: release-results/
           if-no-files-found: error
 
@@ -231,12 +203,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: server-image-amd64-${{ github.sha }}
-          path: release-results/amd64
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: server-image-arm64-${{ github.sha }}
-          path: release-results/arm64
+          pattern: server-image-*-${{ github.sha }}
+          path: release-results
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
       - uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
         with:
@@ -267,8 +235,8 @@ jobs:
           for spec in "default:" "s3:-s3" "gcs:-gcs" "az:-az"; do
             variant=$(printf '%s' "$spec" | cut -d: -f1)
             suffix=$(printf '%s' "$spec" | cut -d: -f2)
-            amd64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "release-results/amd64/${variant}/repo-digests.txt")
-            arm64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "release-results/arm64/${variant}/repo-digests.txt")
+            amd64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "release-results/server-image-amd64-${variant}-${GITHUB_SHA}/repo-digests.txt")
+            arm64_digest=$(grep -m1 -E '^ghcr.io/.+@sha256:[a-f0-9]{64}$' "release-results/server-image-arm64-${variant}-${GITHUB_SHA}/repo-digests.txt")
             sha_tag="${repo}:sha-${GITHUB_SHA}${suffix}"
             if [ -n "$RELEASE_TAG" ]; then
               rel_tag="${repo}:${RELEASE_TAG}${suffix}"

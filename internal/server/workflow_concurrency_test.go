@@ -11,6 +11,7 @@ import (
 )
 
 func TestWorkflowErrorClassification(t *testing.T) {
+	t.Parallel()
 	terminalErr := &kernel.CommandError{Outcome: "precondition_failed", Message: "work stream is already terminal"}
 	if !isWorkTerminalError(terminalErr) {
 		t.Fatal("expected work stream terminal error to match isWorkTerminalError")
@@ -47,6 +48,7 @@ func TestWorkflowErrorClassification(t *testing.T) {
 }
 
 func TestRunExecutorDispatcherExitsOnStoreClose(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {

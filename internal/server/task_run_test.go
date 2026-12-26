@@ -11,6 +11,7 @@ import (
 )
 
 func TestTaskRunProjectionAndSubmissionCompletion(t *testing.T) {
+	t.Parallel()
 	_, handler, execute := newWorkflowTestRuntime(t)
 	badSpec, _ := json.Marshal(map[string]any{"family_id": "invalid", "revision": 1, "kind": "task", "spec": map[string]any{"name": "Invalid"}})
 	if _, err := handler.kernel.Execute(context.Background(), "dev", kernel.Command{CommandID: "cmd_taskrun_bad_spec", IdempotencyKey: "idem_taskrun_bad_spec", WorkspaceID: "wks_1", CommandType: "spec.publish", Target: kernel.Target{AggregateType: "spec_revision"}, Preconditions: []kernel.Precondition{}, Payload: badSpec, Causation: kernel.Causation{Source: "api"}}); err == nil {

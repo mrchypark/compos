@@ -6,6 +6,7 @@ import (
 )
 
 func TestWorkReferencePlanOrdersAndResolvesNewRecords(t *testing.T) {
+	t.Parallel()
 	parent := Command{CommandID: "submit-quote", IdempotencyKey: "submit-quote", WorkspaceID: "wks_1"}
 	changes := []workChange{
 		{Index: 0, BindingID: "item", ClientRef: "item_1", CommandType: "object.create", Payload: map[string]any{"object_type_key": "items", "relations": map[string]any{"quote": map[string]any{"client_ref": "quote"}}}},
@@ -33,6 +34,7 @@ func TestWorkReferencePlanOrdersAndResolvesNewRecords(t *testing.T) {
 }
 
 func TestWorkReferencePlanRejectsCyclesAndUnknownReferences(t *testing.T) {
+	t.Parallel()
 	parent := Command{CommandID: "submit-cycle", IdempotencyKey: "submit-cycle", WorkspaceID: "wks_1"}
 	cycle := []workChange{
 		{Index: 0, BindingID: "a", ClientRef: "a", CommandType: "object.create", Payload: map[string]any{"relations": map[string]any{"b": map[string]any{"client_ref": "b"}}}},
@@ -50,6 +52,7 @@ func TestWorkReferencePlanRejectsCyclesAndUnknownReferences(t *testing.T) {
 }
 
 func TestWorkReferencePlanIdentifiesDuplicateAndInvalidClientRefs(t *testing.T) {
+	t.Parallel()
 	parent := Command{CommandID: "submit-refs", IdempotencyKey: "submit-refs", WorkspaceID: "wks_1"}
 	duplicate := []workChange{
 		{Index: 0, BindingID: "quote", ClientRef: "quote", CommandType: "object.create", Payload: map[string]any{}},

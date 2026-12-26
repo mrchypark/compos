@@ -8,6 +8,7 @@ import (
 )
 
 func TestRequiredPreconditionsMatchTarget(t *testing.T) {
+	t.Parallel()
 	for _, d := range definitions {
 		for _, required := range d.RequiredPreconditions {
 			if d.TargetAggregateID != "required" || required != d.AllowedTargetAggregateTypes[0] {
@@ -32,6 +33,7 @@ func TestRequiredPreconditionsMatchTarget(t *testing.T) {
 }
 
 func TestObjectUpdateRequiresTargetPrecondition(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{"sqlite", "rhiza"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := context.Background()

@@ -10,6 +10,7 @@ import (
 )
 
 func TestRhizaConflictingBusinessIntentRaceHasOneEffect(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "ledger-intent-race")
 	defer s.Close()

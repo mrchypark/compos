@@ -14,6 +14,7 @@ import (
 )
 
 func TestReactiveRuleCannotForceObjectMove(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, backend := range []string{"sqlite", "rhiza"} {
 		t.Run(backend, func(t *testing.T) {
@@ -151,6 +152,7 @@ func TestReactiveRuleCannotForceObjectMove(t *testing.T) {
 }
 
 func TestReactiveRuleEmitsOneKernelCommandAndRecoversByEvaluation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	// Drive recovery synchronously so authority transitions cannot race a scheduler.
@@ -247,6 +249,7 @@ func TestReactiveRuleEmitsOneKernelCommandAndRecoversByEvaluation(t *testing.T) 
 }
 
 func TestProjectionEventsAndReactiveRulesKeepMultiEffectParentEventsPaired(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	_ = handler.Close() // Stop background scheduler before inspecting raw reactiveRuleCandidates.
@@ -311,6 +314,7 @@ func TestProjectionEventsAndReactiveRulesKeepMultiEffectParentEventsPaired(t *te
 }
 
 func TestRhizaProjectionEventsAndReactiveRulesKeepMultiEffectParentEventsPaired(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "projection-pairing", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {

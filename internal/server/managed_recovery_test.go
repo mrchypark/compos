@@ -16,6 +16,7 @@ import (
 )
 
 func TestUnknownCommitExposesOriginalSelectorWithoutRetry(t *testing.T) {
+	t.Parallel()
 	for _, handle := range []func(http.ResponseWriter){
 		func(w http.ResponseWriter) {
 			dbError(w, &store.UnknownSQLCommit{RequestID: "original", Cause: errors.New("uncertain")})
@@ -33,6 +34,7 @@ func TestUnknownCommitExposesOriginalSelectorWithoutRetry(t *testing.T) {
 }
 
 func TestWorkspaceUnknownCommitIsNeverAdvertisedRetryable(t *testing.T) {
+	t.Parallel()
 	for _, err := range []error{rhiza.ErrCommitUnknown, &network.CommitUnknownError{RequestID: "original"}, &store.UnknownSQLCommit{RequestID: "original", Cause: errors.New("uncertain")}} {
 		w := httptest.NewRecorder()
 		workspaceError(w, err)
@@ -46,6 +48,7 @@ func TestWorkspaceUnknownCommitIsNeverAdvertisedRetryable(t *testing.T) {
 }
 
 func TestWorkspaceNotSubmittedRetainsEarlierRecoveryWarning(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	workspaceError(w, &managedsql.SQLNotSubmittedError{RecoveryRequired: true, Cause: &store.UnknownSQLCommit{RequestID: "earlier", Cause: errors.New("unknown")}})
 	if w.Code != http.StatusServiceUnavailable || !bytes.Contains(w.Body.Bytes(), []byte(`"code":"sql_not_submitted"`)) || !bytes.Contains(w.Body.Bytes(), []byte(`"recovery_required":true`)) || !bytes.Contains(w.Body.Bytes(), []byte(`"request_id":"earlier"`)) {
@@ -54,6 +57,7 @@ func TestWorkspaceNotSubmittedRetainsEarlierRecoveryWarning(t *testing.T) {
 }
 
 func TestRecoveryEndpointDoesNotTreatUnavailableAsNoEffect(t *testing.T) {
+	t.Parallel()
 	db, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestFixedCommandRoutes(t *testing.T) {
+	t.Parallel()
 	db, handler, _ := newWorkflowTestRuntime(t)
 	for _, d := range kernel.Registry() {
 		t.Run(d.WireName, func(t *testing.T) {
@@ -70,6 +71,7 @@ func TestFixedCommandRoutes(t *testing.T) {
 }
 
 func TestNormalMoveRejectsForce(t *testing.T) {
+	t.Parallel()
 	_, handler, _ := newWorkflowTestRuntime(t)
 	for _, tc := range []struct {
 		path string

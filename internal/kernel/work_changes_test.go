@@ -11,6 +11,7 @@ import (
 )
 
 func TestRhizaWorkSubmitChangesIsOneAtomicSubmission(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-work-changes")
 	defer s.Close()
@@ -154,6 +155,7 @@ func TestRhizaWorkSubmitChangesIsOneAtomicSubmission(t *testing.T) {
 }
 
 func TestWorkflowBindingRestrictionRejectsTaskBindingOutsideRoute(t *testing.T) {
+	t.Parallel()
 	task := map[string]any{"data_bindings": []any{map[string]any{"id": "quote"}, map[string]any{"id": "item"}}}
 	if err := enforceWorkflowBindingIDs([]string{"item"}, task, []workChange{{BindingID: "quote"}}); err == nil {
 		t.Fatal("route allowed a Task binding outside its explicit list")

@@ -12,6 +12,7 @@ import (
 )
 
 func TestDefinitionReadsListFilterAndImmutableDetail(t *testing.T) {
+	t.Parallel()
 	db, handler, execute := newWorkflowTestRuntime(t)
 	token := definitionReadAuthToken(t, db, handler)
 	task := execute("cmd_definition_task", "spec.publish", "spec_revision", nil, map[string]any{"family_id": "quote.review", "revision": 1, "kind": "task", "spec": workflowTaskSpec("Review quote", "Review", "done")})
@@ -37,6 +38,7 @@ func TestDefinitionReadsListFilterAndImmutableDetail(t *testing.T) {
 }
 
 func TestObjectRelationReadsHonorDirectionDefinitionAndWorkspace(t *testing.T) {
+	t.Parallel()
 	db, handler, execute := newWorkflowTestRuntime(t)
 	token := definitionReadAuthToken(t, db, handler)
 	fromType := execute("cmd_relation_from_type", "object_type.define", "object_type", nil, map[string]any{"key": "quotes", "singular": "Quote", "plural": "Quotes", "field_schema": map[string]any{"type": "object"}})

@@ -10,6 +10,7 @@ import (
 )
 
 func TestWorkChangeErrorAddsAddressableDetails(t *testing.T) {
+	t.Parallel()
 	change := workChange{BindingID: "items", ClientRef: "item-draft-1"}
 	err := workChangeError(reject("schema_mismatch", "payload.values.quantity is below minimum"), 2, change, "")
 	var commandErr *CommandError
@@ -22,6 +23,7 @@ func TestWorkChangeErrorAddsAddressableDetails(t *testing.T) {
 }
 
 func TestWorkChangeErrorPreservesUnknownOutcome(t *testing.T) {
+	t.Parallel()
 	err := workChangeError(rhiza.ErrCommitUnknown, 0, workChange{}, "")
 	var e *CommandError
 	if !errors.As(err, &e) || e.Outcome != "commit_unknown" || e.Retryable {
@@ -30,6 +32,7 @@ func TestWorkChangeErrorPreservesUnknownOutcome(t *testing.T) {
 }
 
 func TestWorkChangeErrorDoesNotExposeUnknownFailure(t *testing.T) {
+	t.Parallel()
 	err := workChangeError(errors.New("UNIQUE constraint failed: private_table.secret"), 0, workChange{BindingID: "quote", ClientRef: "draft-quote"}, "amount")
 	var commandErr *CommandError
 	if !errors.As(err, &commandErr) {
@@ -44,6 +47,7 @@ func TestWorkChangeErrorDoesNotExposeUnknownFailure(t *testing.T) {
 }
 
 func TestReceiptClientRefsRoundTrip(t *testing.T) {
+	t.Parallel()
 	receipt := Receipt{CommandID: "cmd", ClientRefs: map[string]WorkChangeResult{"item-1": {ID: "obj_1", Version: 1, GeneratedValues: map[string]any{"number": "Q-1"}}}}
 	raw, err := json.Marshal(receipt)
 	if err != nil {

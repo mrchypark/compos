@@ -11,6 +11,7 @@ import (
 )
 
 func TestWorldSpecJournalPurchaseApproval(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -157,6 +158,7 @@ func TestWorldSpecJournalPurchaseApproval(t *testing.T) {
 }
 
 func TestKernelFunctionCannotForceObjectMove(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backends := []struct {
 		name string
@@ -221,6 +223,7 @@ func TestKernelFunctionCannotForceObjectMove(t *testing.T) {
 }
 
 func TestKernelFunctionObjectUpdateUsesPinnedWorkObject(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	backends := []struct {
 		name string
@@ -292,6 +295,7 @@ func TestKernelFunctionObjectUpdateUsesPinnedWorkObject(t *testing.T) {
 }
 
 func TestExternalFunctionBindingsEmitPinnedExecutorRequests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestMutationResolutionRhiza(t *testing.T) {
+	t.Parallel()
 	s, err := store.OpenRhiza(context.Background(), rhiza.Config{ClusterID: "resolution", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +63,7 @@ func TestMutationResolutionRhiza(t *testing.T) {
 }
 
 func TestCommandResolutionPrecisionLegacyAndEffectiveEnvelope(t *testing.T) {
+	t.Parallel()
 	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)

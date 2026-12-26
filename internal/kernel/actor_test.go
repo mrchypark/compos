@@ -25,6 +25,7 @@ func testDBQueryRow(s *store.Store, query string, args ...any) store.Row {
 }
 
 func TestResolveActorAttributesRequestedActor(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		command Command
@@ -56,6 +57,7 @@ func TestResolveActorAttributesRequestedActor(t *testing.T) {
 }
 
 func TestExecuteRecordsRequestedActorWithoutPrincipalMatching(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {

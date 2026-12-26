@@ -11,6 +11,7 @@ import (
 )
 
 func TestProjectionSnapshotConcurrentUpdates(t *testing.T) {
+	t.Parallel()
 	db, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +95,7 @@ func TestProjectionSnapshotConcurrentUpdates(t *testing.T) {
 }
 
 func TestProjectionSnapshotSequenceReadError(t *testing.T) {
+	t.Parallel()
 	db, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestDomainEventValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -35,6 +36,7 @@ func TestDomainEventValidation(t *testing.T) {
 }
 
 func TestRetiredKnowledgeCommandsRejectedByBothStores(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{"sqlite", "rhiza"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := context.Background()

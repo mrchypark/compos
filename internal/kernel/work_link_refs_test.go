@@ -9,6 +9,7 @@ import (
 )
 
 func TestWorkSubmitChangesLinksNewClientRefsSQLite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -23,6 +24,7 @@ func TestWorkSubmitChangesLinksNewClientRefsSQLite(t *testing.T) {
 }
 
 func TestWorkSubmitChangesLinksNewClientRefsRhiza(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-work-link-refs")
 	defer s.Close()

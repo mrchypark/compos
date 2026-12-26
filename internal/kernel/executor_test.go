@@ -11,6 +11,7 @@ import (
 )
 
 func TestSQLiteExecutor_generatesUniqueNumbersAndDerivedRelationSchemas(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -84,6 +85,7 @@ func TestSQLiteExecutor_generatesUniqueNumbersAndDerivedRelationSchemas(t *testi
 }
 
 func TestRetiredObjectTypeTemplateSetIsRejectedBySQLite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -99,6 +101,7 @@ func TestRetiredObjectTypeTemplateSetIsRejectedBySQLite(t *testing.T) {
 }
 
 func TestObjectValuesUpdateRepinsLatestSchemaRevision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -140,6 +143,7 @@ func TestObjectValuesUpdateRepinsLatestSchemaRevision(t *testing.T) {
 }
 
 func TestReactiveRuleVisibilityAndActionAllowlist(t *testing.T) {
+	t.Parallel()
 	for _, eventType := range []string{"object.created", "work.opened", "work.deadline.reached", "domain.event.emitted"} {
 		if !ReactiveRuleTriggerEventAllowed(eventType) {
 			t.Fatalf("public event %q is not visible", eventType)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestRhizaWorkspaceConflictingIntentRace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "workspace-intent-race", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
