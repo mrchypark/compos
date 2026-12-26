@@ -7,6 +7,7 @@ import (
 )
 
 func TestValidateFieldSchemaSupportsFourFieldTypes(t *testing.T) {
+	t.Parallel()
 	raw, err := json.Marshal(map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
@@ -122,6 +123,7 @@ func TestValidateFieldSchemaSupportsFourFieldTypes(t *testing.T) {
 }
 
 func TestValidateFieldSchemaRejectsInvalidFieldTypes(t *testing.T) {
+	t.Parallel()
 	invalidSchemas := []struct {
 		name   string
 		schema map[string]any

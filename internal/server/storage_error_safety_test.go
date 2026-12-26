@@ -8,6 +8,7 @@ import (
 )
 
 func TestUnclassifiedStorageFailureDoesNotEncourageResubmission(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	dbError(w, errors.New("storage unavailable"))
 	if w.Code != 500 || !strings.Contains(w.Body.String(), `"retryable":false`) {

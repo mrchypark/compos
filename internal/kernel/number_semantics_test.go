@@ -6,6 +6,7 @@ import (
 )
 
 func TestNumericSchemaEqualityAndPreciseBounds(t *testing.T) {
+	t.Parallel()
 	if err := validateFieldValue(json.Number("1.0"), map[string]any{"type": "number", "enum": []any{1}}, "value"); err != nil {
 		t.Fatalf("enum: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 )
 
 func TestCredentialPinValidation(t *testing.T) {
+	t.Parallel()
 	connector := func(pin map[string]any) map[string]any {
 		return map[string]any{"name": "Send", "input_schema": map[string]any{"type": "object"}, "output_schema": map[string]any{"type": "object"}, "binding": pin}
 	}
@@ -33,6 +34,7 @@ func TestCredentialPinValidation(t *testing.T) {
 }
 
 func TestCredentialPinRejectsLossyJSONRevision(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, backend := range []string{"sqlite", "rhiza"} {
 		t.Run(backend, func(t *testing.T) {
@@ -102,6 +104,7 @@ func TestCredentialPinRejectsLossyJSONRevision(t *testing.T) {
 }
 
 func TestCredentialPinExternalFunctionSnapshot(t *testing.T) {
+	t.Parallel()
 	binding := map[string]any{"kind": "connector", "handler_version": "1", "provider": "slack", "operation": "chat.postMessage", "connection_id": "conn_1", "credential_revision": 7}
 	effect, err := requestExternalFunction("wrk_1", 2, "task_1", "fn_1", "connector", binding, map[string]any{"text": "hello"}, map[string]any{}, &Actor{Type: "human", ID: "dev"}, command("credential_function", "credential_function", "function.invoke", "work_stream", nil, map[string]any{}))
 	if err != nil {
@@ -112,6 +115,7 @@ func TestCredentialPinExternalFunctionSnapshot(t *testing.T) {
 }
 
 func TestCredentialPinSnapshotsFunctionAcrossStores(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, kind := range []string{"sqlite", "rhiza"} {
 		t.Run(kind, func(t *testing.T) {
@@ -163,6 +167,7 @@ func TestCredentialPinSnapshotsFunctionAcrossStores(t *testing.T) {
 }
 
 func TestCredentialPinSnapshotsAgentAcrossStores(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, kind := range []string{"sqlite", "rhiza"} {
 		t.Run(kind, func(t *testing.T) {

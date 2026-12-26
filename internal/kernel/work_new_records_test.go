@@ -12,6 +12,7 @@ import (
 )
 
 func TestWorkSubmitChangesNewRecordsSQLite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -26,6 +27,7 @@ func TestWorkSubmitChangesNewRecordsSQLite(t *testing.T) {
 }
 
 func TestWorkSubmitChangesNewRecordsRhiza(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-work-new-records")
 	defer s.Close()
@@ -33,6 +35,7 @@ func TestWorkSubmitChangesNewRecordsRhiza(t *testing.T) {
 }
 
 func TestWorkSubmitChangesNewRecordsRhizaConcurrent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-work-new-records-concurrent")
 	defer s.Close()

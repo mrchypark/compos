@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgentDefinitionRouteAndResultSubmission(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	tool := execute("cmd_agent_tool", "spec.publish", "spec_revision", nil, map[string]any{

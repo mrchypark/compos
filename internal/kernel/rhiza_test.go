@@ -13,6 +13,7 @@ import (
 )
 
 func TestKernelCommitsThroughEmbeddedRhiza(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "kernel-test", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -44,6 +45,7 @@ func TestKernelCommitsThroughEmbeddedRhiza(t *testing.T) {
 }
 
 func TestRetiredObjectTypeTemplateSetIsRejectedByRhiza(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-retired-template")
 	defer s.Close()
@@ -56,6 +58,7 @@ func TestRetiredObjectTypeTemplateSetIsRejectedByRhiza(t *testing.T) {
 }
 
 func TestKernelRhizaPreconditionFailureRollsBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "kernel-conflict-test", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -93,6 +96,7 @@ func TestKernelRhizaPreconditionFailureRollsBack(t *testing.T) {
 }
 
 func TestKernelRhizaRecognizesEveryRegisteredCommand(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "kernel-unsupported-test", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -120,6 +124,7 @@ func TestKernelRhizaRecognizesEveryRegisteredCommand(t *testing.T) {
 }
 
 func TestRuntimeResultCommandsRequireReducerCausation(t *testing.T) {
+	t.Parallel()
 	streamID := "wrk_1"
 	payload := map[string]any{
 		"invocation_id": "inv_1", "callback_id": "cb_1", "runtime_status": "succeeded", "output": map[string]any{},
@@ -136,6 +141,7 @@ func TestRuntimeResultCommandsRequireReducerCausation(t *testing.T) {
 }
 
 func TestKernelRhizaObjectTypeAndRelationLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-lifecycle-test")
 	defer s.Close()
@@ -212,6 +218,7 @@ func TestKernelRhizaObjectTypeAndRelationLifecycle(t *testing.T) {
 }
 
 func TestKernelRhizaLifecycleFailuresRollBack(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-lifecycle-failure-test")
 	defer s.Close()
@@ -276,6 +283,7 @@ func TestKernelRhizaLifecycleFailuresRollBack(t *testing.T) {
 }
 
 func TestKernelRhizaConcurrentDuplicateConverges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-concurrent-duplicate-test")
 	defer s.Close()
@@ -326,6 +334,7 @@ func TestKernelRhizaConcurrentDuplicateConverges(t *testing.T) {
 }
 
 func TestKernelRhizaRelationSchemasPreserveIncidentAndSelfRelations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-relation-schema-test")
 	defer s.Close()
@@ -383,6 +392,7 @@ func TestKernelRhizaRelationSchemasPreserveIncidentAndSelfRelations(t *testing.T
 }
 
 func TestKernelRhizaWorldSpecWorkAndKernelFunction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-world-work-test")
 	defer s.Close()
@@ -429,6 +439,7 @@ func TestKernelRhizaWorldSpecWorkAndKernelFunction(t *testing.T) {
 }
 
 func TestKernelRhizaExternalFunctionAndAgentCallbacks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-external-agent-test")
 	defer s.Close()
@@ -508,6 +519,7 @@ func TestKernelRhizaExternalFunctionAndAgentCallbacks(t *testing.T) {
 }
 
 func TestKernelRhizaWorkflowDeadlineAndDomainEvent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-workflow-deadline-test")
 	defer s.Close()
@@ -551,6 +563,7 @@ func TestKernelRhizaWorkflowDeadlineAndDomainEvent(t *testing.T) {
 }
 
 func TestKernelRhizaReactiveRuleLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-reactive-rule-test")
 	defer s.Close()
@@ -585,6 +598,7 @@ func TestKernelRhizaReactiveRuleLifecycle(t *testing.T) {
 }
 
 func TestKernelRhizaObjectAndRelationInstanceLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "kernel-object-relation-instance-test")
 	defer s.Close()

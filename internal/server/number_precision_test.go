@@ -11,6 +11,7 @@ import (
 )
 
 func TestObjectNumbersPreservedAcrossWritePaths(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"sqlite", "rhiza"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()

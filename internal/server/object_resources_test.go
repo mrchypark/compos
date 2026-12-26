@@ -14,6 +14,7 @@ import (
 )
 
 func TestObjectKeyRoutes(t *testing.T) {
+	t.Parallel()
 	db, handler, execute := newWorkflowTestRuntime(t)
 	typ := execute("key_route_type", "object_type.define", "object_type", nil, map[string]any{"key": "key_items", "singular": "Item", "plural": "Items", "field_schema": map[string]any{"type": "object", "state_machine": map[string]any{"initial": "open", "transitions": map[string]any{"open": []any{"done"}, "done": []any{}}}}})
 	execute("key_route_other", "object_type.define", "object_type", nil, map[string]any{"key": "other_items", "singular": "Other", "plural": "Others", "field_schema": map[string]any{"type": "object"}})
@@ -135,6 +136,7 @@ func TestObjectKeyRoutes(t *testing.T) {
 }
 
 func TestObjectKeyRoutesSpecialKeys(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"", ".", "..", "a/b", "~.", "한글"} {
 		t.Run(strconv.Quote(key), func(t *testing.T) {
 			db, handler, execute := newWorkflowTestRuntime(t)
@@ -197,6 +199,7 @@ func TestObjectKeyRoutesSpecialKeys(t *testing.T) {
 }
 
 func TestParseRecordScope(t *testing.T) {
+	t.Parallel()
 	valid := `(id = "obj_a" || id = "obj_b")`
 	ids, err := parseRecordScope(valid)
 	if err != nil || len(ids) != 2 || ids[0] != "obj_a" || ids[1] != "obj_b" {
@@ -236,6 +239,7 @@ func TestParseRecordScope(t *testing.T) {
 }
 
 func TestTypedObjectCatalogScopesBeforePagingAndPinsWorkspaceAndType(t *testing.T) {
+	t.Parallel()
 	db, handler, execute := newWorkflowTestRuntime(t)
 	typeReceipt := execute("cmd_scope_type", "object_type.define", "object_type", nil, map[string]any{"key": "scope_items", "singular": "Scope Item", "plural": "Scope Items", "field_schema": map[string]any{"type": "object"}})
 	otherType := execute("cmd_scope_other_type", "object_type.define", "object_type", nil, map[string]any{"key": "other_items", "singular": "Other Item", "plural": "Other Items", "field_schema": map[string]any{"type": "object"}})
@@ -280,6 +284,7 @@ func TestTypedObjectCatalogScopesBeforePagingAndPinsWorkspaceAndType(t *testing.
 }
 
 func TestTypedObjectCommandsPinIdentityAndRequireVersion(t *testing.T) {
+	t.Parallel()
 	db, handler, execute := newWorkflowTestRuntime(t)
 	typeReceipt := execute("cmd_typed_type", "object_type.define", "object_type", nil, map[string]any{"key": "typed_items", "singular": "Typed Item", "plural": "Typed Items", "field_schema": map[string]any{"type": "object"}})
 	otherType := execute("cmd_typed_other_type", "object_type.define", "object_type", nil, map[string]any{"key": "typed_other", "singular": "Typed Other", "plural": "Typed Others", "field_schema": map[string]any{"type": "object"}})
@@ -345,6 +350,7 @@ func authRequestRaw(t *testing.T, handler http.Handler, method, path, _ string, 
 }
 
 func TestTypedObjectCommandReplays(t *testing.T) {
+	t.Parallel()
 	db, handler, execute := newWorkflowTestRuntime(t)
 	typ := execute("cmd_replay_type", "object_type.define", "object_type", nil, map[string]any{"key": "replay_items", "singular": "Item", "plural": "Items", "field_schema": map[string]any{"type": "object"}})
 	token := typedObjectAuthFixture(t, handler)
@@ -461,6 +467,7 @@ func TestTypedObjectCommandReplays(t *testing.T) {
 }
 
 func TestWorkspaceSchemaTransitionAndCausationHeaders(t *testing.T) {
+	t.Parallel()
 	db, handler, _ := newWorkflowTestRuntime(t)
 	token := ""
 	wsID := "wks_1"

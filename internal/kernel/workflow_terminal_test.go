@@ -11,6 +11,7 @@ import (
 )
 
 func TestWorkflowCompletionCannotCrossTerminalWork(t *testing.T) {
+	t.Parallel()
 	for _, rhizaStore := range []bool{false, true} {
 		t.Run(map[bool]string{false: "sqlite", true: "rhiza"}[rhizaStore], func(t *testing.T) {
 			ctx := context.Background()

@@ -11,6 +11,7 @@ import (
 )
 
 func TestCommitRhizaRejectsOversizePlanWithoutSecondaryEffects(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := openRhizaKernelStore(t, ctx, "rhiza-batch-limit")
 	defer db.Close()

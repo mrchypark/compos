@@ -36,6 +36,7 @@ func sequenceReader(values map[string]int64) func(string, ...any) store.Row {
 }
 
 func TestWorkSequenceReservationsReserveExistingAndNewScopes(t *testing.T) {
+	t.Parallel()
 	reservations := newWorkSequenceReservations()
 	calls := 0
 	baseRead := sequenceReader(map[string]int64{"w/t/number/2026-09": 7})
@@ -75,6 +76,7 @@ func TestWorkSequenceReservationsReserveExistingAndNewScopes(t *testing.T) {
 }
 
 func TestWorkSequenceReservationsRejectOverflow(t *testing.T) {
+	t.Parallel()
 	reservations := newWorkSequenceReservations()
 	_, err := reservations.reserve(context.Background(), sequenceReader(map[string]int64{"w/t/number/never": math.MaxInt64}), "w", "t", "number", "never")
 	commandErr, ok := err.(*CommandError)
@@ -84,6 +86,7 @@ func TestWorkSequenceReservationsRejectOverflow(t *testing.T) {
 }
 
 func TestWorkSequenceReservationsFinalMutationIsGuarded(t *testing.T) {
+	t.Parallel()
 	reservations := newWorkSequenceReservations()
 	_, _ = reservations.reserve(context.Background(), sequenceReader(map[string]int64{"w/t/number/never": 3}), "w", "t", "number", "never")
 	statements := []rhiza.SQLStatement{}

@@ -40,6 +40,7 @@ func addFairnessEvaluation(t *testing.T, s *Server, id, status string) {
 }
 
 func TestReactiveUnresolvedDispatchedDoesNotStarveFreshPending(t *testing.T) {
+	t.Parallel()
 	s, _ := reactiveFairnessFixture(t)
 	for i := 0; i < 101; i++ {
 		addFairnessEvaluation(t, s, fmt.Sprintf("d%03d", i), "dispatched")
@@ -65,6 +66,7 @@ func TestReactiveUnresolvedDispatchedDoesNotStarveFreshPending(t *testing.T) {
 }
 
 func TestReactiveUnresolvedPendingPagesAndDispatchedCountsAgainstLimit(t *testing.T) {
+	t.Parallel()
 	s, _ := reactiveFairnessFixture(t)
 	addFairnessEvaluation(t, s, "d-one", "dispatched")
 	candidate := reactiveRuleCandidate{workspaceID: "w", revisionID: "rev", limits: map[string]any{"max_pending_dispatches": 1, "max_emits_per_minute": 10000, "max_emits_per_hour": 10000}}

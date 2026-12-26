@@ -3,6 +3,7 @@ package kernel
 import "testing"
 
 func TestTaskDataBindingValidation(t *testing.T) {
+	t.Parallel()
 	base := func() map[string]any {
 		return map[string]any{
 			"input_schema":  map[string]any{"type": "object", "required": []any{"object_id"}, "properties": map[string]any{"object_id": map[string]any{"type": "string"}}},
@@ -37,6 +38,7 @@ func TestTaskDataBindingValidation(t *testing.T) {
 }
 
 func TestBindingReplacementCannotEraseProtectedFields(t *testing.T) {
+	t.Parallel()
 	b := map[string]any{"writable_fields": []any{"amount"}}
 	old := map[string]any{"amount": 1, "owner": "finance"}
 	for _, payload := range []map[string]any{

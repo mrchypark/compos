@@ -6,6 +6,7 @@ import (
 )
 
 func TestWorkflowNumericEqualityAndReactiveIntegralDecimal(t *testing.T) {
+	t.Parallel()
 	state := &workflowState{root: map[string]any{"n": json.Number("1.0")}}
 	got, err := workflowCondition(map[string]any{"left": "$.root.n", "operator": "eq", "right": 1}, state)
 	if err != nil || !got {
@@ -20,6 +21,7 @@ func TestWorkflowNumericEqualityAndReactiveIntegralDecimal(t *testing.T) {
 }
 
 func TestCallbackDigestIsLosslessAndLegacyUnresolved(t *testing.T) {
+	t.Parallel()
 	a := callbackResultDigest("succeeded", map[string]any{"n": json.Number("9007199254740992")}, "", "")
 	b := callbackResultDigest("succeeded", map[string]any{"n": json.Number("9007199254740993")}, "", "")
 	if a == b {

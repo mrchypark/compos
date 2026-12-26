@@ -13,6 +13,7 @@ import (
 )
 
 func TestCompositeWorkflowReplaysToOneCompletion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 
@@ -83,6 +84,7 @@ func TestCompositeWorkflowReplaysToOneCompletion(t *testing.T) {
 }
 
 func TestParallelWorkflowFansOutAndJoinsMappedOutputs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	execute("cmd_parallel_type", "object_type.define", "object_type", nil, map[string]any{"key": "jobs", "singular": "Job", "plural": "Jobs", "field_schema": map[string]any{"type": "object"}})
@@ -158,6 +160,7 @@ func TestParallelWorkflowFansOutAndJoinsMappedOutputs(t *testing.T) {
 }
 
 func TestWorkflowRouteWaitsForSubmissionWithoutAwaitNode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	workflow := execute("cmd_route_workflow", "spec.publish", "spec_revision", nil, map[string]any{
@@ -207,6 +210,7 @@ func TestWorkflowRouteWaitsForSubmissionWithoutAwaitNode(t *testing.T) {
 }
 
 func TestWorkflowRouteUsesPinnedSchemaAndSubmittingHumanForNextInvoke(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 
@@ -322,6 +326,7 @@ func TestWorkflowRouteUsesPinnedSchemaAndSubmittingHumanForNextInvoke(t *testing
 }
 
 func TestParallelWorkflowRoutesConvergeByStepIdentity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	workflow := execute("cmd_parallel_route_workflow", "spec.publish", "spec_revision", nil, map[string]any{
@@ -384,6 +389,7 @@ func TestParallelWorkflowRoutesConvergeByStepIdentity(t *testing.T) {
 }
 
 func TestRepeatedWorkflowInvocationsKeepRouteSubmissionsIsolated(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	handler.workflowCancel()
@@ -462,6 +468,7 @@ func TestRepeatedWorkflowInvocationsKeepRouteSubmissionsIsolated(t *testing.T) {
 }
 
 func TestSpecPublishRejectsReachableWorkflowFunctionCycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, _ := newWorkflowTestRuntime(t)
 	workflowRaw, _ := json.Marshal(map[string]any{"name": "Cycle", "steps": []any{map[string]any{"id": "again", "kind": "invoke", "function_revision_id": "spc_cycle_function"}}})
@@ -484,6 +491,7 @@ func TestSpecPublishRejectsReachableWorkflowFunctionCycle(t *testing.T) {
 }
 
 func TestWorkDeadlineSchedulerAppendsOneReactiveFact(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
 	task := execute("cmd_deadline_task", "spec.publish", "spec_revision", nil, map[string]any{
@@ -515,6 +523,7 @@ func TestWorkDeadlineSchedulerAppendsOneReactiveFact(t *testing.T) {
 }
 
 func TestWorkflowSchedulerStopsWhenStoreCloses(t *testing.T) {
+	t.Parallel()
 	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)

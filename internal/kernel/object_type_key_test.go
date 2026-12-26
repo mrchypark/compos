@@ -9,6 +9,7 @@ import (
 )
 
 func TestObjectTypeKeyValidation(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []string{"sqlite", "rhiza"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := context.Background()

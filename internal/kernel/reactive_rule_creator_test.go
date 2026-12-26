@@ -11,6 +11,7 @@ import (
 )
 
 func TestRhizaAvailabilityErrorsAreRetryable(t *testing.T) {
+	t.Parallel()
 	for _, err := range []error{rhiza.ErrNotReady, rhiza.ErrQuorumUnavailable, rhiza.ErrDurabilityUnavailable} {
 		var rejected *CommandError
 		if !errors.As(rhizaAvailabilityError(err), &rejected) || rejected.Outcome != "quorum_unavailable" || !rejected.Retryable {
@@ -24,6 +25,7 @@ func TestRhizaAvailabilityErrorsAreRetryable(t *testing.T) {
 }
 
 func TestRhizaUnknownCommitIsNotAdvertisedAsRetryable(t *testing.T) {
+	t.Parallel()
 	var rejected *CommandError
 	if !errors.As(rhizaAvailabilityError(rhiza.ErrCommitUnknown), &rejected) || rejected.Outcome != "commit_unknown" || rejected.Retryable {
 		t.Fatalf("unexpected classification: %+v", rejected)
@@ -31,6 +33,7 @@ func TestRhizaUnknownCommitIsNotAdvertisedAsRetryable(t *testing.T) {
 }
 
 func TestRhizaNotSubmittedDistinguishedFromOlderUnknown(t *testing.T) {
+	t.Parallel()
 	var rejected *CommandError
 	err := &managedsql.SQLNotSubmittedError{RecoveryRequired: true, Cause: rhiza.ErrCommitUnknown}
 	if !errors.As(rhizaAvailabilityError(err), &rejected) || rejected.Outcome != "sql_not_submitted" || rejected.Retryable {

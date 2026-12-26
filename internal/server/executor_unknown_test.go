@@ -13,6 +13,7 @@ import (
 )
 
 func TestExecutorUnknownStaysPendingAndNeverResubmits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -53,6 +54,7 @@ func TestExecutorUnknownStaysPendingAndNeverResubmits(t *testing.T) {
 }
 
 func TestUncertainCommandOutcomesAreNotDefinitiveRejections(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"commit_unknown", "sql_not_submitted", "quorum_unavailable", "unknown"} {
 		for _, recovery := range []bool{false, true} {
 			if definitiveCommandRejection(&kernel.CommandError{Outcome: outcome, Retryable: false, RecoveryRequired: recovery}) {
@@ -66,6 +68,7 @@ func TestUncertainCommandOutcomesAreNotDefinitiveRejections(t *testing.T) {
 }
 
 func TestExecutorPendingFairScan(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {

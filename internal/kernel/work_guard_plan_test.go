@@ -8,6 +8,7 @@ import (
 )
 
 func TestCompactWorkGuardsPreservesExactCounts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRhizaKernelStore(t, ctx, "compact-work-guards")
 	defer s.Close()

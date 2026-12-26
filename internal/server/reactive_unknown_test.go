@@ -10,6 +10,7 @@ import (
 )
 
 func TestReactiveUnknownIsClaimedNotRejectedOrResubmitted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {

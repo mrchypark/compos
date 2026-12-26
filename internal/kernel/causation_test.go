@@ -7,6 +7,7 @@ import (
 )
 
 func TestCausationUsesAttemptIdentity(t *testing.T) {
+	t.Parallel()
 	var causation Causation
 	if err := json.Unmarshal([]byte(`{"source":"api","attempt_id":"attempt_1"}`), &causation); err != nil {
 		t.Fatal(err)

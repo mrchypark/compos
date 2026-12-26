@@ -11,6 +11,7 @@ import (
 )
 
 func TestRhizaAdapterInboundEventConcurrentIdempotency(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "adapter-inbound-race", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {

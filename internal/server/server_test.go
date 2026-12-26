@@ -28,6 +28,7 @@ func testDBQuery(s *store.Store, query string, args ...any) (store.Rows, error) 
 }
 
 func TestHTTPWorkspaceRegistryAndCommandCompatibility(t *testing.T) {
+	t.Parallel()
 	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +135,7 @@ func TestHTTPWorkspaceRegistryAndCommandCompatibility(t *testing.T) {
 }
 
 func TestRhizaWorkspaceCreationIsAtomicIdempotentAndConcurrent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "workspace-api-test", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
@@ -230,6 +232,7 @@ func TestRhizaWorkspaceCreationIsAtomicIdempotentAndConcurrent(t *testing.T) {
 }
 
 func TestWorkspaceCreationRollsBackOnRequestFailure(t *testing.T) {
+	t.Parallel()
 	s, err := store.OpenLocalRhiza(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +251,7 @@ func TestWorkspaceCreationRollsBackOnRequestFailure(t *testing.T) {
 }
 
 func TestInternalObjectReadRouteIsNotExposed(t *testing.T) {
+	t.Parallel()
 	_, handler, _ := newWorkflowTestRuntime(t)
 	workspace := "wks_1"
 
@@ -276,6 +280,7 @@ func request(t *testing.T, h http.Handler, method, path string, body any) *httpt
 }
 
 func TestExternalKnowledgeBoundary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenLocalRhiza(ctx, t.TempDir())
 	if err != nil {
@@ -331,6 +336,7 @@ func (db *commitAfterFirstRead) ReadRow(ctx context.Context, consistency store.R
 }
 
 func TestRhizaWorkspaceCreationConcurrentReplay(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := store.OpenRhiza(ctx, rhiza.Config{ClusterID: "workspace-replay", NodeID: "n1", DataDir: t.TempDir()})
 	if err != nil {
