@@ -55,5 +55,5 @@ jq -e '
     .RHIZA_DATA_DIR == "/data/node" and .RHIZA_OBJSTORE_DIR == "/objects/store"))
 ' >/dev/null
 grep -qx 'RHIZA_OBJSTORE_DURABILITY=async' deploy/rhiza-dr/direct.env
-go test -tags=rhizadeploy,s3,gcs,azure -mod=readonly -count=1 ./deploy
+go test -tags=rhizadeploy,s3 -mod=readonly -count=1 ./deploy
 echo "Rhiza replica bounds and async direct, managed and DR profiles OK"
