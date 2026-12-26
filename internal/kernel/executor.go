@@ -140,11 +140,3 @@ func nullable(s string) any {
 
 func jsonValue(raw string) any { var v any; _ = json.Unmarshal([]byte(raw), &v); return v }
 func canonical(v any) string   { b, _ := json.Marshal(v); return string(b) }
-
-func mapSQLError(err error) error {
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "unique") || strings.Contains(message, "constraint") {
-		return reject("validation_failed", "database constraint rejected the command")
-	}
-	return err
-}

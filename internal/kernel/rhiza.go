@@ -21,21 +21,6 @@ func (e *Executor) executeRhiza(ctx context.Context, principal string, actor Act
 	defer func() {
 		err = managedRhizaAvailabilityError(err, e.store.ExperimentalManaged())
 	}()
-	if !map[string]bool{
-		"object_type.define": true, "object_type.schema_evolve": true,
-		"relation_definition.define": true, "object_type.delete": true, "relation_definition.delete": true,
-		"reactive_rule.define": true, "reactive_rule.publish_revision": true, "reactive_rule.disable": true,
-		"reactive_rule.retire": true, "reactive_rule.delete": true, "object.delete": true,
-		"event.emit": true,
-		"work.open":  true, "work.route": true, "work.submit": true,
-		"work.cancel": true, "work.record_deadline": true,
-		"object.create": true, "object.update": true, "object.move": true,
-		"relation.link": true, "relation.unlink": true,
-		"spec.publish": true, "function.invoke": true, "function.record_result": true,
-		"agent.record_result": true, "workflow.complete": true,
-	}[c.CommandType] {
-		return Receipt{}, reject("unsupported_storage", c.CommandType+" has not been migrated to Rhiza atomic statements")
-	}
 	if duplicate, found, err := duplicateReceiptRhiza(ctx, e.store, principal, c); err != nil || found {
 		return duplicate, err
 	}
@@ -101,8 +86,9 @@ func (e *Executor) executeRhiza(ctx context.Context, principal string, actor Act
 		return e.recordAgentResultRhiza(ctx, principal, actor, c, payload, guards)
 	case "workflow.complete":
 		return e.completeWorkflowRhiza(ctx, principal, actor, c, payload, guards)
+	default:
+		return Receipt{}, reject("unsupported_storage", c.CommandType+" is not supported")
 	}
-	panic("unreachable Rhiza command")
 }
 
 func managedRhizaAvailabilityError(err error, managed bool) error {
@@ -560,7 +546,7 @@ func (e *Executor) commitRhiza(ctx context.Context, principal string, actor Acto
 	)
 	// An unknown result must not be converted into a new submission: the
 	// original Rhiza request ID and generated statement values matter.
-	// ponytail: Rhiza v0.12 caps one transaction at 64 statements; never split an atomic submission.
+	// ponytail: Rhiza caps one transaction at 64 statements; never split an atomic submission.
 	if len(statements) > 64 {
 		return Receipt{}, reject("validation_failed", "atomic command exceeds Rhiza's 64-statement transaction limit; reduce the number or complexity of changes")
 	}

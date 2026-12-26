@@ -13,12 +13,12 @@ Pods. Do not use it with production workloads or existing user data.
 | 1 | [Local DR](rhiza-dr.md#new-installation) | Async archive, no operator |
 | 3 | [Managed RhizaCluster](../deploy/rhiza-managed/compos.example.yaml) | Three voters, experimental only, automatic recovery OFF; no automatic generation DR |
 
-The [v0.54.2 cluster CRD](https://github.com/mrchypark/rhiza/blob/v0.54.2/deploy/operator/cluster-crd.yaml)
+The [v0.55.0 cluster CRD](https://github.com/mrchypark/rhiza/blob/v0.55.0/deploy/operator/cluster-crd.yaml)
 requires **3–64** for v1alpha2 `spec.replicas`. Compos targets only 3 in
 managed mode. Neither the observed `status.replicas` nor a one-Pod Deployment
 changes that constraint. Do not scale between these examples.
 
-In v0.54.2, GuardOnly uses Rhiza's managed scaling path. Install the matching
+In v0.55.0, GuardOnly uses Rhiza's managed scaling path. Install the matching
 CRDs and operator RBAC first. For managed replica changes, update
 `RhizaCluster.spec.replicas`, never the generated Deployment. Do not start a
 replica change during guarded recovery or trigger recovery during scaling.
@@ -61,7 +61,7 @@ managed recovery, HA, or a procedure for migrating existing data.
 
 ### Three Pods: managed
 
-For isolated experiments only, Compos can open Rhiza v0.54.2 in-process through
+For isolated experiments only, Compos can open Rhiza v0.55.0 in-process through
 `managedruntime.OpenAppFromEnvironment` and its single managed Host.
 The operator injects `RHIZA_CLUSTER_UID`, which selects managed mode
 automatically. Set
@@ -115,7 +115,7 @@ them. v0.39.0 fixed learners are non-voting and do not replace the three voters
 or supply durable intent storage. v0.40.0 archive compression and inline tails
 remain disabled for managed clusters, where inline tails are unsupported.
 
-This is not a migration of existing Rhiza data. Rhiza v0.54.2 supports fresh
+This is not a migration of existing Rhiza data. Rhiza v0.55.0 supports fresh
 Local storage or new clusters with unused archive prefixes; mixed-version HA,
 in-place rolling upgrades, and reuse of old WAL or archive state are unsupported.
 Preserve existing cluster data and use a logical export and import into a new
@@ -124,10 +124,10 @@ parity or production DR.
 
 ## Embedded GuardOnly
 
-**Separate, isolated drill only.** The v0.54.2 SDK exposes
-[`V1Alpha2RuntimeProfile`](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.54.2/pkg/operator#V1Alpha2RuntimeProfile)
-and [embedded probe handlers](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.54.2/pkg/managedruntime#WithGuardProbe).
-The bundled [operator README](https://github.com/mrchypark/rhiza/blob/v0.54.2/deploy/operator/README.md#guarded-reference-host-recovery)
+**Separate, isolated drill only.** The v0.55.0 SDK exposes
+[`V1Alpha2RuntimeProfile`](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.55.0/pkg/operator#V1Alpha2RuntimeProfile)
+and [embedded probe handlers](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.55.0/pkg/managedruntime#WithGuardProbe).
+The bundled [operator README](https://github.com/mrchypark/rhiza/blob/v0.55.0/deploy/operator/README.md#guarded-reference-host-recovery)
 still describes reference hosts only. Neither the SDK pin nor installing Helm
 proves that the running operator and Compos image implement this contract.
 Never convert an existing deployment in place.
@@ -135,7 +135,7 @@ Never convert an existing deployment in place.
 ### Prepare the isolated deployment
 
 1. Use a new dedicated namespace, fresh archive prefix, exclusive credentials
-   and **three NoPVC voters**. Review the v0.54.2 operator and both CRDs
+   and **three NoPVC voters**. Review the v0.55.0 operator and both CRDs
    from the pinned SDK. Render offline from the Compos root:
 
    ```sh
@@ -145,16 +145,16 @@ Never convert an existing deployment in place.
 
    The chart formats a tag, not a bare digest. In the reviewed render pin
    **both** operator image and runtime `InitImage` to
-   `ghcr.io/mrchypark/rhiza-operator@sha256:4f4413f35b44b3ef6c4cff3fc3f1209ebfb2383c16372591abed7ffdca6ffecf`.
+   `ghcr.io/mrchypark/rhiza-operator@sha256:b461e1e46e726f5f1d1d3ef043bebf3e32fd781f9c8cd00e4c68694d8f9202ab`.
    Install only in the approved test context. Verify existing shared CRDs;
    never replace them or adopt another release. Stop on incompatibility.
-2. Review [guarded-recovery-rbac.yaml](https://github.com/mrchypark/rhiza/blob/v0.54.2/deploy/operator/guarded-recovery-rbac.yaml)
+2. Review [guarded-recovery-rbac.yaml](https://github.com/mrchypark/rhiza/blob/v0.55.0/deploy/operator/guarded-recovery-rbac.yaml)
    with the actual namespace, operator and host accounts and `compos-http`
    Service. Omit reference SQL Secret access. Check namespace-wide creation,
    host token issuance, anchor access and cluster-scoped self-review. Do not
    overwrite shared bindings. Stop if required permissions cannot be isolated.
 3. Prepare a private, immutable Secret `compos-runtime`, key `runtime.json`.
-   Use the flattened v0.54.2 `V1Alpha2RuntimeProfile` schema (omit the removed
+   Use the flattened v0.55.0 `V1Alpha2RuntimeProfile` schema (omit the removed
    `EmbeddedRuntime`, `GuardOnly`, and `SQLSecret` fields), and match
    `ProfileSecretName`, `ApplicationProtocol` and `EvidenceFormat` to the
    examples. Keep `Storage.enable_reconfiguration: true`. Replace all
@@ -217,10 +217,10 @@ request payloads or transfer the process-local pending gate to another Pod.
 ### Automatic GuardOnly drill (A; optional B)
 
 Use the [Kiri test procedure](../scripts/kiri-rhiza-recovery-plan.md#automatic-guardonly-ab)
-instead of the manual trigger above. A and B use the same v0.54.2 automatic
+instead of the manual trigger above. A and B use the same v0.55.0 automatic
 path. Exercise A first; report B only if run on a separate fresh source.
 Check the live CR against the chosen policy and the
-immutable profile against the public v0.54.2 `V1Alpha2RuntimeProfile` type. Set
+immutable profile against the public v0.55.0 `V1Alpha2RuntimeProfile` type. Set
 `Policy.failureGraceSeconds=8` only in the disposable profile
 before Secret creation. Record the
 official chart, CRDs, GuardOnly RBAC and running operator/init image digests.

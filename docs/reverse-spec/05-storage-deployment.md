@@ -1,22 +1,21 @@
 # 05. 저장소와 배포
 
 - 기준일: 2026-11-11. 현재 Go 서버와 저장소 소스를 기준으로 작성했다.
-- 범위: SQLite·embedded Rhiza, canonical schema, backup·export, 객체 저장소, Docker·CI.
+- 범위: embedded Rhiza (Local / direct HA / experimental managed), canonical schema, backup·export, 객체 저장소, Docker·CI.
 
 ## 저장 모드
 
-Rhiza 설정이 없으면 SQLite를 사용한다. direct 모드는 `RHIZA_APP_MODE=direct`와 `RHIZA_DATA_DIR`를 사용한다. operator가 `RHIZA_CLUSTER_UID`를 주입하면 managed 모드로 자동 판별하며, `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`가 있어야 기동한다. 두 모드 모두 별도 DB 리스너를 열지 않는다. 명시적인 SQLite 경로와 Rhiza 설정을 섞으면 기동을 거부한다. [저장소 설정 검사](../../cmd/server/storage_config.go), [기동 로그](../../cmd/server/main.go)
+별도 `RHIZA_*` 설정이 없으면 `-data-dir` / `COMPOS_DATA_DIR` 경로에 단일 노드 embedded Rhiza Local(`OpenLocalRhiza`)을 사용한다. direct 모드는 `RHIZA_APP_MODE=direct`와 `RHIZA_DATA_DIR`를 사용한다. operator가 `RHIZA_CLUSTER_UID`를 주입하면 managed 모드로 자동 판별하며, `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`가 있어야 기동한다. 모든 모드에서 별도 DB 리스너를 열지 않는다. 폐기된 `COMPOS_SQLITE_PATH`가 설정되어 있으면 기동을 거부한다. [저장소 설정 검사](../../cmd/server/storage_config.go), [기동 로그](../../cmd/server/main.go)
 
 | topology | 조건 |
 |---|---|
-| `standalone/sqlite` | Rhiza 설정 없음 |
-| `standalone/rhiza` | Rhiza data directory, member 0 또는 1 |
+| `standalone/rhiza` | Local 기본 경로(`COMPOS_DATA_DIR`) 또는 direct member 0/1 |
 | `ha/rhiza` | Rhiza data directory, member 2 이상 |
 | `experimental-unsafe/managed-rhiza` | operator 식별자와 관리형·실험용 설정을 모두 명시한 경우 |
 
-제거된 것은 **Compos 자체 operator**다. [단일 Pod 예시](../../deploy/rhiza-direct/compos.example.yaml)는 operator 없이 StatefulSet으로 배포한다. 반면 [관리형 3 Pod 예시](../../deploy/rhiza-managed/compos.example.yaml)는 별도로 설치한 **Rhiza operator**가 `RhizaCluster`를 관리한다. v0.54.2 CRD의 최소 복제본 수는 3이다. 관리형 예시는 격리 실험 전용이며 자동 복구는 꺼져 있다. [Embedded GuardOnly](../rhiza-operator-integration.md#embedded-guardonly)는 별도 구성이 필요하며, 비동기 복구 시 이미 성공을 응답한 쓰기도 유실될 수 있다.
+제거된 것은 **Compos 자체 operator**다. [단일 Pod 예시](../../deploy/rhiza-direct/compos.example.yaml)는 operator 없이 StatefulSet으로 배포한다. 반면 [관리형 3 Pod 예시](../../deploy/rhiza-managed/compos.example.yaml)는 별도로 설치한 **Rhiza operator**가 `RhizaCluster`를 관리한다. v0.55.0 CRD의 최소 복제본 수는 3이다. 관리형 예시는 격리 실험 전용이며 자동 복구는 꺼져 있다. [Embedded GuardOnly](../rhiza-operator-integration.md#embedded-guardonly)는 별도 구성이 필요하며, 비동기 복구 시 이미 성공을 응답한 쓰기도 유실될 수 있다.
 
-Rhiza v0.39.0의 고정 비투표 learner는 로컬 읽기와 quorum read barrier를 제공하지만 voter를 늘리지 않으며 선택적 Graph 복제가 아니다. v0.40.0의 압축과 inline archive tail은 신규 클러스터 한정 opt-in이고 v0.54.2에서도 유지된다. 기존 클러스터는 현재 포맷을 보존해야 하며 이전 reader는 새 포맷을 열 수 없다. inline tail은 Local·관리형·learner·reconfiguration·seal/fork·자동 archive GC에서 지원하지 않으므로 Compos에서는 비활성 유지한다. v0.41.0의 managed Graph property index는 선택 사항이며 indexed-recovery 보호 조건이 적용된다. 이 저장소의 관리형 예시는 SQL/KV profile 9를 사용한다.
+Rhiza v0.39.0의 고정 비투표 learner는 로컬 읽기와 quorum read barrier를 제공하지만 voter를 늘리지 않으며 선택적 Graph 복제가 아니다. v0.40.0의 압축과 inline archive tail은 신규 클러스터 한정 opt-in이고 v0.55.0에서도 유지된다. 기존 클러스터는 현재 포맷을 보존해야 하며 이전 reader는 새 포맷을 열 수 없다. inline tail은 Local·관리형·learner·reconfiguration·seal/fork·자동 archive GC에서 지원하지 않으므로 Compos에서는 비활성 유지한다. v0.41.0의 managed Graph property index는 선택 사항이며 indexed-recovery 보호 조건이 적용된다. 이 저장소의 관리형 예시는 SQL/KV profile 9를 사용한다.
 
 ## Canonical schema
 
@@ -33,11 +32,11 @@ Rhiza v0.39.0의 고정 비투표 learner는 로컬 읽기와 quorum read barrie
 | 전달·projection | `outbox_events`, `projection_events` |
 | workspace 생성 | `workspace_creation_requests` |
 
-다른 schema identity의 기존 DB는 거부한다. v1~v6에서 v7로 바꾸는 자동 migration은 제공하지 않는다. [SQLite identity 검사](../../internal/store/store.go#L150), [Rhiza identity 검사](../../internal/store/rhiza.go#L46)
+다른 schema identity의 기존 DB는 거부한다. v1~v6에서 v7/v8로 바꾸는 자동 migration은 제공하지 않는다. [Rhiza identity 검사](../../internal/store/rhiza.go#L172)
 
 ## 원자성과 멱등성
 
-SQLite Kernel은 command 중복 확인, workspace·precondition 확인, 도메인 변경, command ledger, activities, outbox와 projection event를 하나의 transaction으로 커밋한다. Rhiza는 같은 효과를 하나의 SQL statement batch로 제출하고 64문장을 넘으면 분할하지 않고 거부한다. [SQLite 실행](../../internal/kernel/executor.go#L59), [Rhiza commit](../../internal/kernel/rhiza.go#L499)
+Kernel은 command 중복 확인, workspace·precondition 확인, 도메인 변경, command ledger, activities, outbox와 projection event를 하나의 Rhiza SQL statement batch로 제출하고 64문장을 넘으면 분할하지 않고 거부한다. [Kernel 실행](../../internal/kernel/executor.go#L39), [Rhiza commit](../../internal/kernel/rhiza.go#L540)
 
 Command ledger의 멱등 범위는 `(workspace_id, principal_id, idempotency_key)`다. 같은 key에서 command ID, type, payload hash, target, preconditions, causation 또는 requested actor가 달라지면 `idempotency_conflict`; 완전히 같은 명령은 저장된 receipt를 `duplicate`로 반환한다. HTTP 응답 유실만으로 commit 여부를 단정하지 않는다.
 
@@ -49,11 +48,9 @@ Command ledger의 멱등 범위는 `(workspace_id, principal_id, idempotency_key
 
 ## Backup
 
-- SQLite `Backup`은 driver online backup을 사용한다. `-backup <path>` 후 서버는 HTTP를 시작하지 않는다. Rhiza 직접 SQLite backup은 지원하지 않는다.
 - **기존 non-Local 단일 voter**는 원래 데이터 루트를 유지해야 한다. 빈 디스크 복원과 Local 전환은 금지한다.
 - **신규 단일 노드 DR**은 최초 생성부터 `RHIZA_LOCAL=true`(`rhiza.Config.Local=true`), `RHIZA_OBJSTORE_DURABILITY=async`과 독립 객체 저장소를 사용한다. 리스너·멤버십·등록 설정은 두지 않는다. Local은 HA나 중복 기동 방지를 제공하지 않는다.
 - 복원 전 기존 작성자와 진행 중인 작업을 완전히 종료하고 재기동을 차단한다. 데이터 루트 자체가 없는 상태에서만 원래 설정과 동일한 아카이브 바인딩으로 `rhiza.Open`을 호출한다. 빈 디렉터리를 미리 만들지 않는다. [단일 노드 복원 테스트](../../internal/store/release_recovery_test.go)
-[Backup](../../internal/store/store.go#L258)
 
 ## Object store와 peer 설정
 

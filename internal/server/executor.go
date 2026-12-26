@@ -484,10 +484,16 @@ func (s *Server) runExecutorDispatcher(ctx context.Context) {
 	defer stopWatch()
 	var cursor executorCursor
 	for {
-		if err := s.reducePendingExecutorCallbacks(ctx, &cursor); err != nil && !errors.Is(err, context.Canceled) {
+		if err := s.reducePendingExecutorCallbacks(ctx, &cursor); err != nil {
+			if isStoreClosedError(err) {
+				return
+			}
 			log.Printf("executor callback reduction failed: %v", err)
 		}
-		if err := s.dispatchExecutorOutbox(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		if err := s.dispatchExecutorOutbox(ctx); err != nil {
+			if isStoreClosedError(err) {
+				return
+			}
 			log.Printf("executor outbox delivery failed: %v", err)
 		}
 		select {
@@ -716,7 +722,7 @@ func (s *Server) abortPreDispatchClaims(ctx context.Context, claimed []claimedOu
 func (s *Server) markOutboxEventsPublished(ctx context.Context, claimed []claimedOutboxEvent, owner, now string) error {
 	one := int64(1)
 	for _, item := range claimed {
-		err := s.store.ApplyStatements(ctx, "executor-published:"+owner+":"+item.event.ID, []rhiza.SQLStatement{{
+		err := s.store.ApplyStatements(ctx, "executor-published:"+owner+":"+item.event.ID+":"+uuid.NewString(), []rhiza.SQLStatement{{
 			SQL:                  `UPDATE outbox_events SET status='published', lease_owner=NULL, lease_until=NULL, next_attempt_at=NULL, updated_at=? WHERE id=? AND status='pending' AND lease_owner=?`,
 			Args:                 []any{now, item.event.ID, owner},
 			ExpectedRowsAffected: &one,
