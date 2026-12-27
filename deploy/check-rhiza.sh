@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 test "$(go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)" = v0.55.1
+go mod download github.com/mrchypark/rhiza
 crd="$(go list -m -f '{{.Dir}}' github.com/mrchypark/rhiza)/deploy/operator/cluster-crd.yaml"
 managed=deploy/rhiza-managed/compos.example.yaml
 direct=deploy/rhiza-direct/compos.example.yaml

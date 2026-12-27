@@ -494,6 +494,7 @@ func TestWorkDeadlineSchedulerAppendsOneReactiveFact(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s, handler, execute := newWorkflowTestRuntime(t)
+	_ = handler.Close() // Stop background scheduler before driving advanceWorkDeadlines directly.
 	task := execute("cmd_deadline_task", "spec.publish", "spec_revision", nil, map[string]any{
 		"family_id": "deadline", "revision": 1, "kind": "task", "spec": map[string]any{
 			"name": "Deadline", "goal": "Finish before deadline", "input_schema": map[string]any{"type": "object"},
