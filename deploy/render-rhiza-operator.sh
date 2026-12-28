@@ -14,6 +14,10 @@ helm pull "$chart" --version "$version"
 echo "58b13c5d4ed91b7b513a7aca4923f627e2308581a7365d9cc563687fb629ba25  $archive" > chart.sha256
 shasum -a 256 -c chart.sha256
 tar -xzf "$archive"
+# Helm installs crds/ verbatim. Check the exact file Kiri applies separately.
+core=$(go mod download -json github.com/mrchypark/rhiza@v0.55.2)
+core_dir=$(printf '%s\n' "$core" | jq -er .Dir)
+cmp "$core_dir/deploy/operator/cluster-crd.yaml" rhiza-operator/crds/cluster-crd.yaml
 test "$(yq .version rhiza-operator/Chart.yaml)" = "$version"
 test "$(yq .appVersion rhiza-operator/Chart.yaml)" = "v$version"
 helm template "$ns" rhiza-operator -n "$ns" > operator-tagged.yaml

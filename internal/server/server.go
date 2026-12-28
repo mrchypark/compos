@@ -137,6 +137,9 @@ type requestedWorkspaceID string
 var workspaceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$`)
 
 func (id *requestedWorkspaceID) UnmarshalJSON(raw []byte) error {
+	if *id != "" {
+		return errors.New("duplicate workspace_id")
+	}
 	var value string
 	if json.Unmarshal(raw, &value) != nil || !workspaceIDPattern.MatchString(value) {
 		return errors.New("invalid workspace_id")

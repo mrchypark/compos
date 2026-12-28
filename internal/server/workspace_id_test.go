@@ -99,6 +99,25 @@ func TestWorkspaceIDHTTP(t *testing.T) {
 			}
 		}
 	})
+	t.Run("duplicate fields", func(t *testing.T) {
+		for _, fields := range []string{
+			`"workspace_id":"A","workspace_id":"A"`,
+			`"workspace_id":"A","workspace_id":"B"`,
+			`"workspace_id":"A","WORKSPACE_ID":"B"`,
+			`"WORKSPACE_ID":"A","workspace_id":"B"`,
+		} {
+			body := `{"name":"Duplicate","idempotency_key":"duplicate",` + fields + `}`
+			for _, path := range []string{create, resolve} {
+				req := httptest.NewRequest("POST", path, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, req)
+				if w.Code != 400 {
+					t.Errorf("%s with %s: want 400, got %d: %s", path, fields, w.Code, w.Body)
+				}
+			}
+		}
+	})
 	t.Run("malformed", func(t *testing.T) {
 		for i, id := range []any{nil, "", false, 42, []string{"a"}, map[string]string{}, ".", "..", ".hidden", " a", "a ", "a/b", "a%2Fb", "a?b", "a#b", "a+b", "a\nb", "한글", strings.Repeat("a", 129)} {
 			body := intent(fmt.Sprintf("invalid-%d", i), id)
