@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,28 +132,51 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, map[string]any{"status": "ok", "storage": storage})
 }
 
-func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name           string `json:"name"`
-		Key            string `json:"key"`
-		IdempotencyKey string `json:"idempotency_key"`
+type requestedWorkspaceID string
+
+var workspaceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$`)
+
+func (id *requestedWorkspaceID) UnmarshalJSON(raw []byte) error {
+	var value string
+	if json.Unmarshal(raw, &value) != nil || !workspaceIDPattern.MatchString(value) {
+		return errors.New("invalid workspace_id")
 	}
+	*id = requestedWorkspaceID(value)
+	return nil
+}
+
+// Keep field order and omit absent IDs for existing ledger hashes.
+type workspaceCreation struct {
+	Name           string               `json:"name"`
+	Key            string               `json:"key"`
+	IdempotencyKey string               `json:"idempotency_key"`
+	WorkspaceID    requestedWorkspaceID `json:"workspace_id,omitempty"`
+}
+
+func decodeWorkspaceCreation(w http.ResponseWriter, r *http.Request) (workspaceCreation, []byte, bool) {
+	var body workspaceCreation
 	if !decode(w, r, &body) {
-		return
+		return body, nil, false
 	}
 	body.Name = strings.TrimSpace(body.Name)
 	body.Key = asciiLower(strings.TrimSpace(body.Key))
 	if body.Name == "" || body.IdempotencyKey == "" {
 		problem(w, 400, "invalid_request", "validation", false, "name and idempotency_key are required")
-		return
+		return body, nil, false
 	}
 	if body.Key == "" {
 		body.Key = slug(body.Name)
 	}
-	principal := principal(r)
 	payload, _ := json.Marshal(body)
-	hash := sha(payload)
-	response, created, err := createWorkspaceRhiza(r.Context(), s.store, principal, body.Name, body.Key, body.IdempotencyKey, string(payload), hash)
+	return body, payload, true
+}
+
+func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
+	body, payload, ok := decodeWorkspaceCreation(w, r)
+	if !ok {
+		return
+	}
+	response, created, err := createWorkspaceRhiza(r.Context(), s.store, principal(r), body.Name, body.Key, string(body.WorkspaceID), body.IdempotencyKey, string(payload), sha(payload))
 	if err != nil {
 		workspaceError(w, err)
 		return
@@ -170,6 +194,8 @@ func workspaceError(w http.ResponseWriter, err error) {
 	switch err.Error() {
 	case "idempotency conflict":
 		problem(w, 409, "idempotency_conflict", "conflict", false, "idempotency key was already used")
+	case "workspace id conflict":
+		problem(w, 409, "workspace_id_conflict", "conflict", false, "workspace ID is already in use")
 	case "workspace key conflict":
 		problem(w, 409, "workspace_key_conflict", "conflict", false, "workspace key is already in use")
 	default:
@@ -182,7 +208,7 @@ type workspaceRhizaStore interface {
 	ApplyStatements(context.Context, string, []rhiza.SQLStatement) error
 }
 
-func createWorkspaceRhiza(ctx context.Context, db workspaceRhizaStore, principal, name, key, idempotencyKey, requestJSON, requestHash string) (any, bool, error) {
+func createWorkspaceRhiza(ctx context.Context, db workspaceRhizaStore, principal, name, key, id, idempotencyKey, requestJSON, requestHash string) (any, bool, error) {
 	// Read the ledger last: a visible workspace and its request committed
 	// atomically, so a matching replay must take precedence over key conflict.
 	lookup := func() (any, error) {
@@ -191,9 +217,20 @@ func createWorkspaceRhiza(ctx context.Context, db workspaceRhizaStore, principal
 		if keyErr != nil && !errors.Is(keyErr, sql.ErrNoRows) {
 			return nil, keyErr
 		}
+		idTaken := false
+		if id != "" {
+			err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT id FROM workspaces WHERE id=?`, id).Scan(&existingID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			idTaken = err == nil
+		}
 		var storedHash, result string
 		err := db.ReadRow(ctx, store.ReadLinearizable, `SELECT request_hash,result_json FROM workspace_creation_requests WHERE principal_id=? AND idempotency_key=?`, principal, idempotencyKey).Scan(&storedHash, &result)
 		if errors.Is(err, sql.ErrNoRows) {
+			if idTaken {
+				return nil, errors.New("workspace id conflict")
+			}
 			if keyErr == nil {
 				return nil, errors.New("workspace key conflict")
 			}
@@ -214,7 +251,9 @@ func createWorkspaceRhiza(ctx context.Context, db workspaceRhizaStore, principal
 	if existing, err := lookup(); !errors.Is(err, sql.ErrNoRows) {
 		return existing, false, err
 	}
-	id := "wks_" + uuid.NewString()
+	if id == "" {
+		id = "wks_" + uuid.NewString()
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	response := map[string]any{"data": map[string]any{
 		"id": id, "workspace_id": id, "key": key, "name": name, "version": 1,
@@ -226,6 +265,7 @@ func createWorkspaceRhiza(ctx context.Context, db workspaceRhizaStore, principal
 	statements := []rhiza.SQLStatement{
 		{SQL: `SELECT principal_id FROM workspace_creation_requests WHERE principal_id=? AND idempotency_key=?`, Args: []any{principal, idempotencyKey}, WantRows: true, ExpectedReturnedRows: &zero},
 		{SQL: `SELECT id FROM workspaces WHERE key=?`, Args: []any{key}, WantRows: true, ExpectedReturnedRows: &zero},
+		{SQL: `SELECT id FROM workspaces WHERE id=?`, Args: []any{id}, WantRows: true, ExpectedReturnedRows: &zero},
 		{SQL: `INSERT INTO workspaces(id,key,name,version,created_at,updated_at) VALUES(?,?,?,1,?,?)`, Args: []any{id, key, name, now, now}, ExpectedRowsAffected: &one},
 	}
 	statements = append(statements, rhiza.SQLStatement{SQL: `INSERT INTO workspace_creation_requests(principal_id,idempotency_key,request_hash,request_payload_json,result_json,workspace_id,created_at) VALUES(?,?,?,?,?,?,?)`, Args: []any{principal, idempotencyKey, requestHash, requestJSON, string(resultJSON), id, now}, ExpectedRowsAffected: &one})

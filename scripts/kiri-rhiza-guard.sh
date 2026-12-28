@@ -2,6 +2,7 @@
 # Sourced by kiri-rhiza-e2e.sh; requires the isolated run context.
 : "${evidence:?}" "${tmp:?}" "${ns:?}" "${root:?}" "${image:?}"
 . "$root/scripts/kiri-rhiza-sandbox.sh"
+: "${needs_chaos_mesh:?}" "${writer:?}"
 if [ "$needs_chaos_mesh" = true ]; then
   curl -fsSL https://charts.chaos-mesh.org/chaos-mesh-2.8.9.tgz -o "$tmp/chaos.tgz"
   echo "b40bc7398bfdba48f7ba958c460aa3e82807abadf00b0c9f2fc38a0c82d64c0c  $tmp/chaos.tgz" | shasum -a 256 -c -
@@ -22,23 +23,12 @@ if [ "$needs_chaos_mesh" = true ]; then
   k --request-timeout=310s rollout status daemonset/chaos-daemon --timeout=300s
 fi
 version=$(awk '$1=="github.com/mrchypark/rhiza" {print $2}' "$tmp/src/go.mod")
-[ "$version" = v0.55.1 ]
-chart="$evidence/rhiza-operator"
-mkdir -p "$chart/templates" "$chart/crds"
-base="https://raw.githubusercontent.com/mrchypark/rhiza/$version/deploy/helm/rhiza-operator"
-echo "$base" > "$evidence/chart-source.txt"
-for file in Chart.yaml values.yaml README.md templates/rbac.yaml templates/deployment.yaml crds/cluster-crd.yaml; do
-  curl -fsSL --retry 2 "$base/$file" -o "$chart/$file"
-done
-(cd "$chart" && shasum -a 256 ./*.* templates/* crds/*) > "$evidence/chart.sha256"
-[ "$(yq -r .appVersion "$chart/Chart.yaml")" = "$version" ]
-operator=ghcr.io/mrchypark/rhiza-operator@sha256:811b7baefc09d3bcb925eddc803a0ae8cf1c1163d32be565563b559a35053961
-k create -f "$chart/crds"
-helm template "$ns" "$chart" -n "$ns" | sed "s|ghcr.io/mrchypark/rhiza-operator:$version|$operator|g" > "$evidence/operator.yaml"
-grep -F "$operator" "$evidence/operator.yaml"
+[ "$version" = v0.55.2 ]
+sh "$root/deploy/render-rhiza-operator.sh" "$ns" "$evidence"
+operator=$(jq -er .InitImage "$root/deploy/rhiza-managed/runtime.example.json")
+k create -f "$evidence/rhiza-operator/crds"
 k create -f "$evidence/operator.yaml"
-curl -fsSL "$base/../../operator/guarded-recovery-rbac.yaml" -o "$tmp/rbac"
-sed "s/namespace: rhiza$/namespace: $ns/; s/\[rhiza-sql\]/[compos-http]/" "$tmp/rbac" | yq 'del(.rules[]? | select(.resources[0] == "secrets"))' - | k create -f -
+k create -f "$evidence/guard-rbac.yaml"
 k rollout status deployment/rhiza-operator --timeout=300s
 cat <<'EOF' | k create -f -
 apiVersion: apps/v1

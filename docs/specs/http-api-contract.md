@@ -272,10 +272,17 @@ Request:
 ```json
 {
   "name": "Acme Research",
+  "workspace_id": "Acme.US_1",
   "key": "acme-research",
   "idempotency_key": "idem_workspace_acme"
 }
 ```
+
+`workspace_id` is optional. Omit it to keep the existing server-generated
+`wks_<uuid>` behavior. If supplied, it must be an ASCII string matching
+`[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}` in full. Empty strings, `null` and
+whitespace are invalid (HTTP 400). Unlike `key`, the ID is neither trimmed nor
+lowercased: `Acme.US_1` and `acme.us_1` are distinct IDs.
 
 `key` is optional. Workspace creation atomically provisions:
 
@@ -289,8 +296,10 @@ for the definition payload.
 
 Repeating the same request with the same scoped idempotency key returns the
 stored result with duplicate status. Reusing the idempotency key with different
-workspace parameters fails with `409 idempotency_conflict`; a duplicate key
-fails with `409 workspace_key_conflict`.
+workspace parameters (including adding, removing or changing `workspace_id`)
+fails with `409 idempotency_conflict`. For a new request, an occupied ID
+returns `409 workspace_id_conflict`; an occupied workspace key returns
+`409 workspace_key_conflict`.
 
 Success response is `201 Created` for a new workspace and `200 OK` for an
 idempotent duplicate:
@@ -298,8 +307,8 @@ idempotent duplicate:
 ```json
 {
   "data": {
-    "id": "wks_...",
-    "workspace_id": "wks_...",
+    "id": "Acme.US_1",
+    "workspace_id": "Acme.US_1",
     "key": "acme-research",
     "name": "Acme Research",
     "version": 1,
@@ -311,8 +320,16 @@ idempotent duplicate:
 }
 ```
 
-`created_at` is the stored RFC 3339 timestamp. The route is implemented for
-both local SQLite and embedded Rhiza storage.
+`data.id` and `data.workspace_id` both contain the exact assigned ID. A replay
+keeps that ID and returns `created: false` and `status: "duplicate"`.
+`created_at` is the stored RFC 3339 timestamp.
+
+**Compatibility and migration.** Treat IDs as opaque, case-sensitive path
+segments, not necessarily UUIDs or prefixed with `wks_`. Upgrade servers before
+sending explicit IDs and verify the returned ID. For older requests that
+omitted the field, keep omitting it on replay. Creation does not rename an
+existing workspace or migrate its data. Keep using its stored ID; changing
+it requires a separate migration of references and provisioning records.
 
 ## Kernel Command Execution
 
@@ -499,6 +516,7 @@ HTTP mapping:
 - `409 precondition_failed`
 - `409 idempotency_conflict`
 - `409 workspace_key_conflict`
+- `409 workspace_id_conflict`
 - `409 snapshot_required`
 - `422 schema_mismatch`
 - `503 quorum_unavailable`

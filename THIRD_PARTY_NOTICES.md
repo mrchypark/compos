@@ -2,15 +2,15 @@
 
 ## Linux binary notices
 
-The Linux amd64 server dependency graph (CGO enabled) was obtained with `go list -deps` from the root module using Go 1.27.5. Selected versioned module license, copyright, patent and NOTICE files, and Go license and patent text are reproduced in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). The bundle omits Rhiza's MIT notices under separate permission granted for Compos binary distributions. This permission does not cover other third-party notices or other forms of distribution. Some included nested texts may apply only to unused upstream files. The dependency graph may differ on other architectures or with other build settings; update and review the notices for each release.
+The Linux amd64 server dependency inventory combines the default build and separate `s3`, `gcs`, and `azure` builds, each with CGO disabled and enabled. It was obtained with `go list -deps` from the root module using Go 1.27.5. Selected versioned module license, copyright, patent and NOTICE files, and Go license and patent text are reproduced in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). The bundle omits Rhiza's MIT notices under separate permission granted for Compos binary distributions. This permission does not cover other third-party notices or other forms of distribution. Some included nested texts may apply only to unused upstream files. The dependency graph may differ on other architectures or with other build settings; update and review the notices for each release.
 
 ### SQLite translation and supporting code
 
-The server imports the core, FTS5 and parser packages from `github.com/ncruces/go-sqlite3-wasm/v6` v6.8.35500. The module and parser licenses are reproduced in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). SQLite states that its deliverable code is [dedicated to the public domain](https://www.sqlite.org/copyright.html). This does not extend to separately licensed supporting code.
+The server imports the core, FTS5 and parser packages from `github.com/ncruces/go-sqlite3-wasm/v6` v6.9.35500. The module and parser licenses are reproduced in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). SQLite states that its deliverable code is [dedicated to the public domain](https://www.sqlite.org/copyright.html). This does not extend to separately licensed supporting code.
 
-The translation module selects `github.com/ncruces/wasm2go` v0.4.25 as its generator. The generator's [MIT license](https://github.com/ncruces/wasm2go/blob/v0.4.25/LICENSE) and the existing notice for Doug Lea's allocator are included below.
+The translation module selects `github.com/ncruces/wasm2go` v0.5.0 as its generator. The generator's [MIT license](https://github.com/ncruces/wasm2go/blob/v0.5.0/LICENSE) and the existing notice for Doug Lea's allocator are included below.
 
-#### wasm2go v0.4.25
+#### wasm2go v0.5.0
 
 MIT License
 
