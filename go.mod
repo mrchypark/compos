@@ -7,8 +7,8 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
 	github.com/google/uuid v1.6.0
 	github.com/minio/minio-go/v7 v7.4.1
-	github.com/mrchypark/rhiza v0.55.1
-	github.com/ncruces/go-sqlite3 v0.39.0
+	github.com/mrchypark/rhiza v0.55.2
+	github.com/ncruces/go-sqlite3 v0.39.1
 	google.golang.org/api v0.319.0
 )
 
@@ -43,7 +43,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.3 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.3 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3 // indirect
-	github.com/aws/smithy-go v1.32.1 // indirect
+	github.com/aws/smithy-go v1.33.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cncf/xds/go v0.0.0-20261218164300-4d933fe32d2f // indirect

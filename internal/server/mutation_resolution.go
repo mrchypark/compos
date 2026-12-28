@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/mrchypark/compos/internal/kernel"
 	"github.com/mrchypark/compos/internal/store"
@@ -35,24 +34,10 @@ func (s *Server) resolveCommand(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveWorkspaceCreation(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name           string `json:"name"`
-		Key            string `json:"key"`
-		IdempotencyKey string `json:"idempotency_key"`
-	}
-	if !decode(w, r, &body) {
+	body, payload, ok := decodeWorkspaceCreation(w, r)
+	if !ok {
 		return
 	}
-	body.Name = strings.TrimSpace(body.Name)
-	body.Key = asciiLower(strings.TrimSpace(body.Key))
-	if body.Name == "" || body.IdempotencyKey == "" {
-		problem(w, 400, "invalid_request", "validation", false, "original name and idempotency_key are required")
-		return
-	}
-	if body.Key == "" {
-		body.Key = slug(body.Name)
-	}
-	payload, _ := json.Marshal(body)
 	var hash, result, workspaceID string
 	err := s.store.ReadRow(r.Context(), store.ReadLinearizable, `SELECT request_hash,result_json,workspace_id FROM workspace_creation_requests WHERE principal_id=? AND idempotency_key=?`, principal(r), body.IdempotencyKey).Scan(&hash, &result, &workspaceID)
 	if errors.Is(err, sql.ErrNoRows) {

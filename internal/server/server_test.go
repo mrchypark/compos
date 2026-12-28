@@ -345,7 +345,7 @@ func TestRhizaWorkspaceCreationConcurrentReplay(t *testing.T) {
 	defer db.Close()
 	create := func(s workspaceRhizaStore) (any, bool, error) {
 		const payload = `{"name":"Same","key":"same","idempotency_key":"same"}`
-		return createWorkspaceRhiza(ctx, s, "local", "Same", "same", "same", payload, sha([]byte(payload)))
+		return createWorkspaceRhiza(ctx, s, "local", "Same", "same", "", "same", payload, sha([]byte(payload)))
 	}
 	var winner any
 	// Rhiza materializes the first read before Scan. Commit the winner after
