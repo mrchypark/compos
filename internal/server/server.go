@@ -40,12 +40,14 @@ type Server struct {
 	reactiveFresh           sync.Map
 	reactiveScanMu          sync.Mutex
 	reactiveCursors         [2]reactiveCursor
+	recordFTS               *recordFTSIndex
 }
 
 func New(s *store.Store) *Server {
 	server := &Server{
 		store: s, kernel: kernel.NewStoreExecutor(s), mux: http.NewServeMux(),
 		executorLeaseOwner: "exec_" + uuid.NewString(),
+		recordFTS:          newRecordFTSIndex(s),
 	}
 	server.routes()
 	server.enableWorkflowScheduler()
@@ -60,6 +62,9 @@ func (s *Server) Close() error {
 	if s.executorCancel != nil {
 		s.executorCancel()
 		<-s.executorDone
+	}
+	if s.recordFTS != nil {
+		return s.recordFTS.Close()
 	}
 	return nil
 }
@@ -425,11 +430,38 @@ func (s *Server) object(ctx context.Context, workspace, id string) (map[string]a
 
 func (s *Server) listObjects(w http.ResponseWriter, r *http.Request) {
 	workspace := r.PathValue("workspace_id")
+	objectTypeKey := r.URL.Query().Get("object_type")
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		limit, offset := boundedInt(r, "limit", 50, 1, 100), boundedInt(r, "offset", 0, 0, 1<<30)
+		matchedIDs, hasMore, err := s.recordFTS.Search(r.Context(), workspace, "", objectTypeKey, nil, q, limit, offset)
+		if err != nil {
+			dbError(w, err)
+			return
+		}
+		data := make([]any, 0, len(matchedIDs))
+		for _, id := range matchedIDs {
+			item, err := s.object(r.Context(), workspace, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				dbError(w, err)
+				return
+			}
+			data = append(data, item)
+		}
+		var next any
+		if hasMore {
+			next = offset + limit
+		}
+		write(w, 200, map[string]any{"data": data, "page": map[string]any{"next_cursor": next}, "consistency": consistency("canonical_stale_bounded")})
+		return
+	}
 	query := `SELECT i.id FROM object_instances i JOIN object_types t ON t.workspace_id=i.workspace_id AND t.id=i.object_type_id WHERE i.workspace_id=? AND i.archived_at IS NULL`
 	args := []any{workspace}
-	if key := r.URL.Query().Get("object_type"); key != "" {
+	if objectTypeKey != "" {
 		query += ` AND t.key=?`
-		args = append(args, key)
+		args = append(args, objectTypeKey)
 	}
 	query += ` ORDER BY i.updated_at DESC,i.id`
 	rows, err := s.store.ReadRows(r.Context(), store.ReadLocal, query, args...)
