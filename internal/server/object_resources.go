@@ -75,7 +75,7 @@ func parseRecordScope(filter string) ([]string, error) {
 	if err != nil || rest != "" || len(first)+len(second) > maxRecordScopeIDs+1 {
 		return nil, errors.New("unsupported filter")
 	}
-	if len(first) == 0 {
+	if len(first) == 0 || len(second) == 0 {
 		return []string{}, nil
 	}
 	allowed := make(map[string]struct{}, len(second))
@@ -91,9 +91,47 @@ func parseRecordScope(filter string) ([]string, error) {
 	return intersection, nil
 }
 
+func isAlwaysFalseClause(clause string) bool {
+	s := strings.TrimSpace(clause)
+	if strings.EqualFold(s, "false") {
+		return true
+	}
+	var left, right string
+	if parts := strings.Split(s, "=="); len(parts) == 2 {
+		left, right = strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	} else if parts := strings.Split(s, "="); len(parts) == 2 {
+		left, right = strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	} else {
+		return false
+	}
+	return (left == "1" && right == "0") || (left == "0" && right == "1")
+}
+
+func parseBareAlwaysFalseGroup(filter string) (string, bool) {
+	head, rest := filter, ""
+	if idx := strings.Index(filter, "&&"); idx >= 0 {
+		head, rest = filter[:idx], strings.TrimSpace(filter[idx:])
+	} else if idx := strings.Index(filter, "||"); idx >= 0 {
+		head, rest = filter[:idx], strings.TrimSpace(filter[idx:])
+	}
+	if !isAlwaysFalseClause(head) {
+		return "", false
+	}
+	return rest, true
+}
+
 func parseRecordScopeGroup(filter string) ([]string, string, error) {
 	filter = strings.TrimSpace(filter)
-	if len(filter) < 3 || filter[0] != '(' {
+	if filter == "" {
+		return nil, "", errors.New("unsupported filter")
+	}
+	if filter[0] != '(' {
+		if rest, ok := parseBareAlwaysFalseGroup(filter); ok {
+			return []string{}, rest, nil
+		}
+		return nil, "", errors.New("unsupported filter")
+	}
+	if len(filter) < 3 {
 		return nil, "", errors.New("unsupported filter")
 	}
 	inString, escaped, close := false, false, -1
@@ -119,10 +157,10 @@ func parseRecordScopeGroup(filter string) ([]string, string, error) {
 		return nil, "", errors.New("unsupported filter")
 	}
 	group, rest := filter[:close+1], strings.TrimSpace(filter[close+1:])
-	if group == "(1 = 0)" {
+	inner := strings.TrimSpace(group[1 : len(group)-1])
+	if isAlwaysFalseClause(inner) {
 		return []string{}, rest, nil
 	}
-	inner := strings.TrimSpace(group[1 : len(group)-1])
 	ids := make([]string, 0, 4)
 	for {
 		inner = strings.TrimSpace(inner)
@@ -183,6 +221,35 @@ func (s *Server) listTypedObjects(w http.ResponseWriter, r *http.Request) {
 	}
 	workspace, objectTypeID := r.PathValue("workspace_id"), r.PathValue("object_type_id")
 	limit, offset := boundedInt(r, "limit", 50, 1, 100), boundedInt(r, "offset", 0, 0, 1<<30)
+	if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
+		if len(ids) == 0 {
+			write(w, http.StatusOK, map[string]any{"data": []any{}, "page": map[string]any{"next_cursor": nil}, "consistency": consistency("canonical_stale_bounded")})
+			return
+		}
+		matchedIDs, hasMore, err := s.recordFTS.Search(r.Context(), workspace, objectTypeID, "", ids, q, limit, offset)
+		if err != nil {
+			dbError(w, err)
+			return
+		}
+		data := make([]any, 0, len(matchedIDs))
+		for _, id := range matchedIDs {
+			item, err := s.object(r.Context(), workspace, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				dbError(w, err)
+				return
+			}
+			data = append(data, item)
+		}
+		var next any
+		if hasMore {
+			next = offset + limit
+		}
+		write(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": next}, "consistency": consistency("canonical_stale_bounded")})
+		return
+	}
 	query := `SELECT i.id,i.title,i.payload_json,i.state_key,i.object_type_schema_version,i.version,i.created_at,i.updated_at,t.key
 		FROM object_instances i JOIN object_types t ON t.workspace_id=i.workspace_id AND t.id=i.object_type_id
 		WHERE i.workspace_id=? AND t.id=? AND t.archived_at IS NULL AND i.archived_at IS NULL`
