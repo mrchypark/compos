@@ -167,3 +167,86 @@ func TestRecordFTS5SearchAcrossObjectsAndTypedScope(t *testing.T) {
 		t.Fatalf("archived object still appeared in FTS5 search: %+v", list.Data)
 	}
 }
+
+func TestRecordFTS5KoreanCompoundAndIncrementalSync(t *testing.T) {
+	t.Parallel()
+	_, handler, execute := newWorkflowTestRuntime(t)
+	ordersType := execute("cmd_ko_orders_type", "object_type.define", "object_type", nil, map[string]any{
+		"key": "orders", "singular": "Order", "plural": "Orders",
+		"field_schema": map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"note": map[string]any{"type": "string"}},
+		},
+	})
+	ord := execute("cmd_ko_ord1", "object.create", "object_instance", nil, map[string]any{
+		"object_type_key": "orders", "title": "VIP신규주문건",
+		"values": map[string]any{"note": "매월정기결제취소요청"},
+	})
+	// Distractor with separated "주문" and "문건" should NOT match contiguous "주문건".
+	execute("cmd_ko_ord2", "object.create", "object_instance", nil, map[string]any{
+		"object_type_key": "orders", "title": "주문 관련 문건",
+		"values": map[string]any{"note": "일반 문의"},
+	})
+
+	searchIDs := func(q string) []string {
+		t.Helper()
+		res := request(t, handler, http.MethodGet, "/api/v1/workspaces/wks_1/objects?object_type=orders&q="+url.QueryEscape(q), nil)
+		if res.Code != http.StatusOK {
+			t.Fatalf("q=%q status=%d body=%s", q, res.Code, res.Body.String())
+		}
+		var body struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(body.Data))
+		for _, item := range body.Data {
+			ids = append(ids, item.ID)
+		}
+		return ids
+	}
+
+	// 1. Compound Korean substrings (2-char, 3-char, 4-char, mixed English+Korean).
+	for _, q := range []string{"주문건", "정기결제", "결제취소", "VIP주문"} {
+		got := searchIDs(q)
+		if len(got) != 1 || got[0] != ord.Aggregate.ID {
+			t.Fatalf("q=%q got=%v want=[%s]", q, got, ord.Aggregate.ID)
+		}
+	}
+	// 2-char "주문" matches both "VIP신규주문건" and "주문 관련 문건".
+	if got := searchIDs("주문"); len(got) != 2 {
+		t.Fatalf("q=주문 got=%v want 2 matches", got)
+	}
+	if handler.recordFTS.fullRebuilds != 1 || handler.recordFTS.incrementalSyncs != 0 {
+		t.Fatalf("after initial searches: fullRebuilds=%d incrementalSyncs=%d", handler.recordFTS.fullRebuilds, handler.recordFTS.incrementalSyncs)
+	}
+
+	// 2. Subsequent create & update use incremental delta sync (no full rebuild).
+	ord3 := execute("cmd_ko_ord3", "object.create", "object_instance", nil, map[string]any{
+		"object_type_key": "orders", "title": "긴급배송처리",
+		"values": map[string]any{"note": "당일출고"},
+	})
+	if got := searchIDs("배송처리"); len(got) != 1 || got[0] != ord3.Aggregate.ID {
+		t.Fatalf("after create q=배송처리 got=%v want=[%s]", got, ord3.Aggregate.ID)
+	}
+	token := typedObjectAuthFixture(t, handler)
+	patchPath := "/api/v1/workspaces/wks_1/object-types/" + ordersType.Aggregate.ID + "/objects/" + ord3.Aggregate.ID
+	patchRes := authRequest(t, handler, http.MethodPatch, patchPath, token, map[string]any{
+		"title": "완료된배송", "values": map[string]any{"note": "수령확인"}, "idempotency_key": "cmd_ko_patch3", "expected_version": 1,
+	})
+	if patchRes.Code != http.StatusOK {
+		t.Fatalf("patch status=%d body=%s", patchRes.Code, patchRes.Body.String())
+	}
+	if got := searchIDs("배송처리"); len(got) != 0 {
+		t.Fatalf("old title still matched after incremental update: %v", got)
+	}
+	if got := searchIDs("수령확인"); len(got) != 1 || got[0] != ord3.Aggregate.ID {
+		t.Fatalf("new body did not match after incremental update: %v", got)
+	}
+	if handler.recordFTS.fullRebuilds != 1 || handler.recordFTS.incrementalSyncs < 2 {
+		t.Fatalf("expected incremental delta syncs without extra full rebuilds: full=%d inc=%d", handler.recordFTS.fullRebuilds, handler.recordFTS.incrementalSyncs)
+	}
+}
