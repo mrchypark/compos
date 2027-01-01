@@ -4,18 +4,18 @@ set -eu
 ns=${1:?namespace}
 out=${2:?output directory}
 chart=oci://ghcr.io/mrchypark/charts/rhiza-operator
-version=0.1.1
+version=0.1.8
 archive=rhiza-operator-$version.tgz
 operator=$(jq -er .InitImage "$(dirname "$0")/rhiza-managed/runtime.example.json")
 mkdir -p "$out"
 cd "$out"
 printf '%s:%s\n' "$chart" "$version" > chart-source.txt
 helm pull "$chart" --version "$version"
-echo "58b13c5d4ed91b7b513a7aca4923f627e2308581a7365d9cc563687fb629ba25  $archive" > chart.sha256
+echo "b13039797b318325131489686173e385b70efb0a60b99bf0f38674282cd58ef1  $archive" > chart.sha256
 shasum -a 256 -c chart.sha256
 tar -xzf "$archive"
 # Helm installs crds/ verbatim. Check the exact file Kiri applies separately.
-core=$(go mod download -json github.com/mrchypark/rhiza@v0.55.2)
+core=$(go mod download -json github.com/mrchypark/rhiza@v0.57.0)
 core_dir=$(printf '%s\n' "$core" | jq -er .Dir)
 cmp "$core_dir/deploy/operator/cluster-crd.yaml" rhiza-operator/crds/cluster-crd.yaml
 test "$(yq .version rhiza-operator/Chart.yaml)" = "$version"

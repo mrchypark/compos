@@ -26,7 +26,7 @@ In managed mode the operator supplies `RHIZA_CLUSTER_UID` for automatic
 detection. Compos still requires `COMPOS_EXPERIMENTAL_UNSAFE_MANAGED_RHIZA=true`.
 Multi-node clusters require shared object storage and peer tokens.
 
-Rhiza Core v0.55.2 materializes SQL, Graph, and KV together in one embedded runtime.
+Rhiza Core v0.57.0 materializes SQL, Graph, and KV together in one embedded runtime.
 Compos does not start a second Rhiza process or select a build profile. The
 Knowledge reconciler and Concept graph APIs described in the original design
 were subsequently removed when Knowledge ownership moved externally. Existing
@@ -44,7 +44,7 @@ manage them.
 Direct SQLite backup is disabled in Rhiza mode. Rhiza checkpoints and the
 shared object store own recovery. The S3-backed integration gate starts three
 embedded nodes, stops one, and requires the remaining quorum to commit.
-Rhiza Core v0.55.2 includes object-storage checkpoints, certified QLog compaction,
+Rhiza Core v0.57.0 includes object-storage checkpoints, certified QLog compaction,
 archive/checkpoint garbage collection, and anti-entropy. It does not recreate a
 registered voter's missing local identity. The S3-backed gate also races two quorum writers on one unique key,
 stops a voter, commits with the remaining quorum, then verifies that a new empty
@@ -68,8 +68,8 @@ writer externally. Stop the prior writer and drain all operations before
 opening a replacement. Only when the entire data root is absent (not merely
 empty), call `rhiza.Open` with the original configuration and archive binding.
 
-Multi-node failover and upgrade require fresh storage and a new archive prefix;
-in-place or mixed-version upgrades remain unsupported. Legacy Compos schema migration, recovery certificate
+For this Compos upgrade, use fresh storage and a new archive prefix;
+in-place or mixed-version upgrades are outside this decision. Legacy Compos schema migration, recovery certificate
 signing/key rotation, and peer mTLS remain outside the contract.
 
 SQLite-only mode remains available for deterministic local tests and

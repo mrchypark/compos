@@ -1,6 +1,6 @@
 {
   "ApplicationProtocol": "rhiza-managed-request-append-only/v1",
-  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:ec447b26b58bbab131dff43312e7dfbc5a3e70fae8b39261698e21bf3ab2c2e1",
+  "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:0925789631914b6eb31e2230c8fc27026bf34d0bdf28edaa0385de3811c687db",
   "WriterImage": "example.invalid/compos@sha256:1111111111111111111111111111111111111111111111111111111111111111",
   "Service": "compos-http",
   "Policy": {

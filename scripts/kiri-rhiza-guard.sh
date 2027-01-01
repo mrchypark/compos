@@ -23,7 +23,7 @@ if [ "$needs_chaos_mesh" = true ]; then
   k --request-timeout=310s rollout status daemonset/chaos-daemon --timeout=300s
 fi
 version=$(awk '$1=="github.com/mrchypark/rhiza" {print $2}' "$tmp/src/go.mod")
-[ "$version" = v0.55.2 ]
+[ "$version" = v0.57.0 ]
 sh "$root/deploy/render-rhiza-operator.sh" "$ns" "$evidence"
 operator=$(jq -er .InitImage "$root/deploy/rhiza-managed/runtime.example.json")
 k create -f "$evidence/rhiza-operator/crds"
