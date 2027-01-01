@@ -220,6 +220,12 @@ func TestManagedGuardProbe(t *testing.T) {
 		{s, path, "Bearer wrong", 403},
 		{s, path + "&extra=1", "Bearer operator", 403},
 		{s, path, "Bearer operator", 200},
+		{s, path + "&flush=1", "Bearer operator", 200},
+		{s, path + "&flush=1", "", 403},
+		{s, path + "&flush=1", "Bearer wrong", 403},
+		{s, path + "&flush=0", "Bearer operator", 403},
+		{s, path + "&flush=1&flush=1", "Bearer operator", 403},
+		{new(Store), path + "&flush=1", "Bearer operator", 404},
 		{s, "/readyz", "", 404},
 		{new(Store), path, "Bearer operator", 404},
 	} {

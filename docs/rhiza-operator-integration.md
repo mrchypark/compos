@@ -13,12 +13,12 @@ Pods. Do not use it with production workloads or existing user data.
 | 1 | [Local DR](rhiza-dr.md#new-installation) | Async archive, no operator |
 | 3 | [Managed RhizaCluster](../deploy/rhiza-managed/compos.example.yaml) | Three voters, experimental only, automatic recovery OFF; no automatic generation DR |
 
-The cluster CRD from [`operator/v0.1.1`](https://github.com/mrchypark/rhiza/releases/tag/operator/v0.1.1)
+The cluster CRD from [`operator/v0.1.8`](https://github.com/mrchypark/rhiza/releases/tag/operator/v0.1.8)
 requires **3–64** for v1alpha2 `spec.replicas`. Compos targets only 3 in
 managed mode. Neither the observed `status.replicas` nor a one-Pod Deployment
 changes that constraint. Do not scale between these examples.
 
-In `operator/v0.1.1`, GuardOnly uses Rhiza's managed scaling path. Install the matching
+In `operator/v0.1.8`, GuardOnly uses Rhiza's managed scaling path. Install the matching
 CRDs and operator RBAC first. For managed replica changes, update
 `RhizaCluster.spec.replicas`, never the generated Deployment. Do not start a
 replica change during guarded recovery or trigger recovery during scaling.
@@ -61,7 +61,7 @@ managed recovery, HA, or a procedure for migrating existing data.
 
 ### Three Pods: managed
 
-For isolated experiments only, Compos can open Rhiza Core v0.55.2 in-process through
+For isolated experiments only, Compos can open Rhiza Core v0.57.0 in-process through
 `managedruntime.OpenAppFromEnvironment` and its single managed Host.
 The operator injects `RHIZA_CLUSTER_UID`, which selects managed mode
 automatically. Set
@@ -115,17 +115,22 @@ them. v0.39.0 fixed learners are non-voting and do not replace the three voters
 or supply durable intent storage. v0.40.0 archive compression and inline tails
 remain disabled for managed clusters, where inline tails are unsupported.
 
-This is not a migration of existing Rhiza data. Rhiza Core v0.55.2 supports fresh
-Local storage or new clusters with unused archive prefixes; mixed-version HA,
-in-place rolling upgrades, and reuse of old WAL or archive state are unsupported.
+For Compos, use fresh Local storage or a new cluster with an unused archive
+prefix. This procedure does not cover mixed-version peers or old WAL reuse.
+The [Core v0.57.0 release](https://github.com/mrchypark/rhiza/releases/tag/v0.57.0)
+describes `LiveBlueGreen` handoff for incompatible upgrades with BeforeAck or
+Async durability and opt-in guarded `Rolling` upgrades. The
+[compatibility matrix](https://github.com/mrchypark/rhiza/blob/v0.57.0/deploy/operator/compatibility.json)
+lists Core 0.57 under operator 0.1. Neither upgrade path is tested by this drill.
+
 Preserve existing cluster data and use a logical export and import into a new
 installation when moving it. Local Kiri testing does not establish live-cloud
 parity or production DR.
 
 ## Embedded GuardOnly
 
-**Separate, isolated drill only.** Rhiza Core v0.55.2 provides the
-[embedded probe handlers](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.55.2/pkg/managedruntime#WithGuardProbe).
+**Separate, isolated drill only.** Rhiza Core v0.57.0 provides the
+[embedded probe handlers](https://pkg.go.dev/github.com/mrchypark/rhiza@v0.57.0/pkg/managedruntime#WithGuardProbe).
 The operator is released independently. Neither the SDK pin nor installing Helm
 proves that the running operator and Compos image implement this contract.
 Never convert an existing deployment in place.
@@ -134,17 +139,17 @@ Never convert an existing deployment in place.
 
 1. Use a new dedicated namespace, fresh archive prefix, exclusive credentials
    and **three NoPVC voters**. Review both CRDs, RBAC and the Helm chart
-   from `operator/v0.1.1`, not the Core SDK version. Render the reviewed chart
+   from `operator/v0.1.8`, not the Core SDK version. Render the reviewed chart
    offline and verify the OCI index digest before deployment:
 
    ```sh
    helm template rhiza "${OPERATOR_CHART:?set the local operator chart path}" -n compos-test --include-crds
-   docker buildx imagetools inspect ghcr.io/mrchypark/rhiza-operator:v0.1.1
+   docker buildx imagetools inspect ghcr.io/mrchypark/rhiza-operator:v0.1.8
    ```
 
    Use the top-level `Digest`, not a platform manifest. Pin
    **both** operator image and runtime `InitImage` to
-   `ghcr.io/mrchypark/rhiza-operator@sha256:ec447b26b58bbab131dff43312e7dfbc5a3e70fae8b39261698e21bf3ab2c2e1`.
+   `ghcr.io/mrchypark/rhiza-operator@sha256:0925789631914b6eb31e2230c8fc27026bf34d0bdf28edaa0385de3811c687db`.
    Install only in the approved test context. Verify existing shared CRDs;
    never replace them or adopt another release. Stop on incompatibility.
 2. Review `guarded-recovery-rbac.yaml` from the same operator release
@@ -153,7 +158,7 @@ Never convert an existing deployment in place.
    host token issuance, anchor access and cluster-scoped self-review. Do not
    overwrite shared bindings. Stop if required permissions cannot be isolated.
 3. Prepare a private, immutable Secret `compos-runtime`, key `runtime.json`.
-   Use the flattened `operator/v0.1.1` `V1Alpha2RuntimeProfile` schema (omit the removed
+   Use the flattened `operator/v0.1.8` `V1Alpha2RuntimeProfile` schema (omit the removed
    `EmbeddedRuntime`, `GuardOnly`, and `SQLSecret` fields), and match
    `ProfileSecretName`, `ApplicationProtocol` and `EvidenceFormat` to the
    examples. Keep `Storage.enable_reconfiguration: true`. Replace all
@@ -216,10 +221,10 @@ request payloads or transfer the process-local pending gate to another Pod.
 ### Automatic GuardOnly drill (A; optional B)
 
 Use the [Kiri test procedure](../scripts/kiri-rhiza-recovery-plan.md#automatic-guardonly-ab)
-instead of the manual trigger above. A and B use the same `operator/v0.1.1` automatic
-path. Exercise A first; report B only if run on a separate fresh source.
+instead of the manual trigger above.
+Exercise A first; report B only if run on a separate fresh source.
 Check the live CR against the chosen policy and the
-immutable profile against the public `operator/v0.1.1` `V1Alpha2RuntimeProfile` type. Set
+immutable profile against the public `operator/v0.1.8` `V1Alpha2RuntimeProfile` type. Set
 `Policy.failureGraceSeconds=8` only in the disposable profile
 before Secret creation. Record the
 official chart, CRDs, GuardOnly RBAC and running operator/init image digests.
